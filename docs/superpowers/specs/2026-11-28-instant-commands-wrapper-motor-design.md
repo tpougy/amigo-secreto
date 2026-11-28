@@ -262,7 +262,7 @@ export const db = init({ appId, apiURI, websocketURI, schema });
 | `icWorker` | trava de worker único (otimização) | `slot` (unique), `heartbeatAt` | — |
 
 - **`runKey` identifica a "encarnação" do command:** `uuidv5(<entidade>:<id>:<createdAt>)`. Para um run de cron, é o próprio id do run, `uuidv5(<nome>:<scheduledFor>)`.
-- **O id de um passo é determinístico:** `uuidv5(<runKey>:<nomeDoPasso>)`. Além disso, o passo grava `key: "<runKey>:<nomeDoPasso>"`, um atributo `unique`, que é a guarda atômica de fato (ver Restrições). O mesmo vale para `icRuns` (`key` = id do run) e para o terminal `$end`. Uma recusa por `record-not-unique` na guarda é tratada exatamente como "já existe".
+- **A guarda de um passo é o atributo `key: "<runKey>:<nomeDoPasso>"`, `unique`** (inclusive o terminal `$end`). A linha é criada com um id de entidade **aleatório**, porque, com o mesmo id, duas criações concorrentes se fundem e a unicidade não dispara (verificado na Tarefa 8). Ela é consultada pela `key`. O id lógico do passo (`uuidv5(key)`) é reconstruído na leitura. Uma recusa por `record-not-unique` na guarda é tratada como "já existe". `icRuns` mantém id determinístico com `key` = id do run: duas criações concorrentes se fundem numa linha, o que é inofensivo, porque a execução do cron é guardada pelo `$end`.
 - **Um command recriado com o mesmo id** (só por manipulação deliberada, porque os ids do SDK são aleatórios) tem outro `createdAt`, portanto outro `runKey`, e começa do zero. Quem copiar também o `createdAt` só consegue travar o próprio pedido; isso fica documentado.
 - **Tentativas que falharam não viram linhas,** só contadores (`attempts`) e o código da última falha. Assim não se grava texto de exceção. A exceção vai para o log, só com a classe.
 - **Por que `icSteps` não tem link nem cascata:**
@@ -278,7 +278,7 @@ export const db = init({ appId, apiURI, websocketURI, schema });
 Um passo que escreve no Instant devolve **`ctx.done(chunks, result)`**, que é terminal, ou **`commit(chunks, output)`**, que é intermediário. O motor executa **um** `transact` com:
 
 1. os `chunks` de negócio;
-2. **`tx.icSteps[idDeterministico].create({ key, name, output })`**, a guarda de "uma vez só", com `key` `unique`;
+2. **`tx.icSteps[idAleatorio].create({ key, name, output })`**, a guarda de "uma vez só", com `key` `unique`;
 3. **Sempre, em todo `commit` e `done`, uma guarda de existência do command:** um `update(command, ..., { upsert: false })`. No `done`, é a própria gravação `{ status: "done", result, finishedAt }`. No `commit`, é um campo do motor (por exemplo `phase`, se houver uma fase pendente, ou `attempts` com o mesmo valor). O builder confere se um `update` com o mesmo valor é aceito e validado pelo servidor; se não for, usa um campo de controle (`touchedAt`).
 4. no caso do `ctx.done`, o registro do terminal (`icSteps` com o nome reservado `$end` e o desfecho), também via `create`.
 
