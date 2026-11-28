@@ -20,6 +20,27 @@ export type Fault =
 
 type Sub = { entity: string; fn: (rows: CommandRow[]) => void; last: string };
 
+/** Row fields the engine owns; any other key of a created command is an arg (like the server's attrs/links). */
+const ROW_KEYS = new Set([
+  "id",
+  "entity",
+  "status",
+  "createdAt",
+  "runAt",
+  "availableAt",
+  "attempts",
+  "version",
+  "deadlineAt",
+  "cancelRequested",
+  "phase",
+  "args",
+  "uniqueValue",
+  "result",
+  "errorCode",
+  "error",
+  "finishedAt",
+]);
+
 /** In-memory Store reproducing the server's all-or-nothing refusal semantics. */
 export class MemoryStore implements Store {
   businessLog: unknown[] = [];
@@ -31,9 +52,18 @@ export class MemoryStore implements Store {
   private faults: Fault[] = [];
   private subs = new Set<Sub>();
   private clock: () => number;
+  private uniqueAttrs: Record<string, string | undefined>;
 
-  constructor(opts?: { now?: () => number }) {
+  /** `uniqueAttrs[entity]`: writing that key sets `uniqueValue`, as the server's unique attr does. */
+  constructor(opts?: { now?: () => number; uniqueAttrs?: Record<string, string | undefined> }) {
     this.clock = opts?.now ?? Date.now;
+    this.uniqueAttrs = opts?.uniqueAttrs ?? {};
+  }
+
+  private withUniqueAttr(entity: string, data: Record<string, unknown>, row: CommandRow): CommandRow {
+    const attr = this.uniqueAttrs[entity];
+    if (attr && Object.hasOwn(data, attr)) row.uniqueValue = data[attr] as string | null;
+    return row;
   }
 
   now(): number {
@@ -89,30 +119,36 @@ export class MemoryStore implements Store {
     for (const op of ops) {
       if (op.op === "createStep") {
         if (steps.has(op.row.id)) throw new StoreExistsError("Creating entities that exist");
+        for (const s of steps.values()) if (s.key === op.row.key) throw new StoreUniqueError("record-not-unique");
         steps.set(op.row.id, structuredClone(op.row));
       } else if (op.op === "updateCommand") {
         const key = `${op.entity}:${op.id}`;
         const cur = commands.get(key);
         if (!cur) throw new StoreMissingError("Updating entities that don't exist");
-        const next = { ...cur, ...structuredClone(op.data) } as CommandRow;
+        const next = this.withUniqueAttr(op.entity, op.data, { ...cur, ...structuredClone(op.data) } as CommandRow);
         this.checkUnique(commands, key, next);
         commands.set(key, next);
       } else if (op.op === "createCommand") {
         const key = `${op.entity}:${op.id}`;
         if (commands.has(key)) throw new StoreExistsError("Creating entities that exist");
-        const created = {
+        const data = structuredClone(op.data);
+        const attr = this.uniqueAttrs[op.entity];
+        const args: Record<string, unknown> = { ...((data.args as Record<string, unknown>) ?? {}) };
+        for (const [k, v] of Object.entries(data)) if (!ROW_KEYS.has(k) && k !== attr) args[k] = v;
+        const created = this.withUniqueAttr(op.entity, data, {
           status: "scheduled",
           createdAt: this.now(),
           attempts: 0,
-          args: {},
-          ...structuredClone(op.data),
+          ...data,
+          args,
           id: op.id,
           entity: op.entity,
-        } as CommandRow;
+        } as CommandRow);
         this.checkUnique(commands, key, created);
         commands.set(key, created);
       } else if (op.op === "createCronRun") {
         if (cronRuns.has(op.row.id)) throw new StoreExistsError("Creating entities that exist");
+        for (const r of cronRuns.values()) if (r.key === op.row.key) throw new StoreUniqueError("record-not-unique");
         cronRuns.set(op.row.id, { ...op.row });
       } else if (op.op === "updateCronRun") {
         const cur = cronRuns.get(op.id);
@@ -182,9 +218,9 @@ export class MemoryStore implements Store {
     );
   }
 
-  getStep(id: string): Promise<StepRow | null> {
+  getStep(key: string): Promise<StepRow | null> {
     return this.read(() => {
-      const s = this.steps.get(id);
+      const s = [...this.steps.values()].find((x) => x.key === key);
       return s ? structuredClone(s) : null;
     });
   }

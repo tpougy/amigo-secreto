@@ -8,7 +8,7 @@ import type { CronDef, HandlerDef } from "./handler-def";
 import { cronRunId } from "./ids";
 import { acquireLock, LOCK_HEARTBEAT_MS, LockAbortedError, tryAcquireLock } from "./lock";
 import { backoffMs } from "./retry";
-import { StoreExistsError, StoreMissingError, type CommandRow, type CronRunRow, type Store } from "./store";
+import { StoreExistsError, StoreMissingError, StoreUniqueError, type CommandRow, type CronRunRow, type Store } from "./store";
 
 export type WorkerOptions = {
   concurrency?: number;
@@ -333,8 +333,10 @@ export class Scheduler {
    */
   private async createCronRun(cron: CronDef, scheduledFor: number): Promise<boolean> {
     const now = this.now();
+    const id = cronRunId(cron.name, scheduledFor);
     const row: CronRunRow = {
-      id: cronRunId(cron.name, scheduledFor),
+      id,
+      key: id,
       name: cron.name,
       scheduledFor,
       status: "pending",
@@ -350,7 +352,7 @@ export class Scheduler {
       this.offerCronRun(row);
       return true;
     } catch (e) {
-      if (e instanceof StoreExistsError) return true;
+      if (e instanceof StoreExistsError || e instanceof StoreUniqueError) return true;
       this.log("ic.cron.create_error", { cron: cron.name, run: row.id, errorClass: errorClass(e) });
       return false;
     }

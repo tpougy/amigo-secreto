@@ -100,6 +100,7 @@ describe("nextRun", () => {
 describe("MemoryStore: cron runs", () => {
   const row = (id: string): CronRunRow => ({
     id,
+    key: id,
     name: "limpar",
     scheduledFor: T0,
     status: "pending",
@@ -290,6 +291,7 @@ describe("Scheduler: crons", () => {
     const id = cronRunId("limpar", T0 - 30 * MIN);
     w.store.seedCronRun({
       id,
+      key: id,
       name: "limpar",
       scheduledFor: T0 - 30 * MIN,
       status: "running",

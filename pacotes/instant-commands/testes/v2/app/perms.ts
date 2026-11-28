@@ -15,6 +15,11 @@ const rules = {
       delete: "false",
     },
   },
+  pedidos: { allow: { view: "false", create: "false", update: "false", delete: "false" } },
+  icSteps: { allow: { view: "false", create: "false", update: "false", delete: "false" } },
+  icRuns: { allow: { view: "false", create: "false", update: "false", delete: "false" } },
+  icSchedules: { allow: { view: "false", create: "false", update: "false", delete: "false" } },
+  icWorker: { allow: { view: "false", create: "false", update: "false", delete: "false" } },
 } satisfies InstantRules<TestSchemaV2>;
 
 export default rules;

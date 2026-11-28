@@ -15,12 +15,13 @@ import {
   type StepFn,
 } from "./handler-def";
 import { StepHistory } from "./history";
-import { runKeyFor, scheduledId, stepId } from "./ids";
+import { runKeyFor, scheduledId, stepId, stepKey } from "./ids";
 import { backoffMs, parseDuration } from "./retry";
 import {
   StoreExistsError,
   StoreMissingError,
   StoreTransientError,
+  StoreUniqueError,
   type CommandRow,
   type CronRunRow,
   type EngineOp,
@@ -536,7 +537,7 @@ class Execution {
         this.o.owner.update(data),
       ]);
     } catch (e) {
-      const r = await this.recover(e, row.id, name);
+      const r = await this.recover(e, row.key, name);
       if ("outcome" in r) throw this.halt(r.outcome);
       until = (r.applied.output as { until: number }).until;
       if (this.o.now() >= until) return;
@@ -549,6 +550,7 @@ class Execution {
   private stepRow(name: string, output: unknown, extra: Partial<StepRow> = {}): StepRow {
     return {
       id: stepId(this.runKey, name),
+      key: stepKey(this.runKey, name),
       runKey: this.runKey,
       owner: this.o.owner.label,
       name,
@@ -558,14 +560,18 @@ class Execution {
     };
   }
 
-  /** Resolves a failed step-write transact into "already applied" or an outcome. */
-  private async recover(err: unknown, id: string, name: string | null): Promise<Recovery> {
+  /**
+   * Resolves a failed step-write transact into "already applied" or an outcome.
+   * Exists and Unique are the same fence: the step's unique key (or id) is taken.
+   */
+  private async recover(err: unknown, key: string, name: string | null): Promise<Recovery> {
     const { store } = this.o;
     try {
-      if (err instanceof StoreExistsError || err instanceof StoreTransientError) {
-        const s = await store.getStep(id);
-        if (s) return { applied: s, via: err instanceof StoreExistsError ? "exists" : "transient" };
-        // Exists but no step row: a business `create` collided; that is a step error.
+      const fence = err instanceof StoreExistsError || err instanceof StoreUniqueError;
+      if (fence || err instanceof StoreTransientError) {
+        const s = await store.getStep(key);
+        if (s) return { applied: s, via: fence ? "exists" : "transient" };
+        // Refused but no step row: a business create/unique collided; that is a step error.
         return { outcome: await this.stepError(err, name) };
       }
       if (err instanceof StoreMissingError) {
@@ -593,7 +599,7 @@ class Execution {
       await this.o.store.transact([{ op: "createStep", row }]);
       return output;
     } catch (e) {
-      const r = await this.recover(e, row.id, name);
+      const r = await this.recover(e, row.key, name);
       if ("outcome" in r) throw this.halt(r.outcome);
       return r.applied.output;
     }
@@ -624,7 +630,7 @@ class Execution {
       await this.o.store.transact(tx);
       return output;
     } catch (e) {
-      const r = await this.recover(e, row.id, name);
+      const r = await this.recover(e, row.key, name);
       if ("outcome" in r) throw this.halt(r.outcome);
       return r.applied.output;
     }
@@ -719,7 +725,7 @@ class Execution {
       await this.o.store.transact(tx);
       outcome = outcomeOf(t);
     } catch (e) {
-      const r = await this.recover(e, end.id, name);
+      const r = await this.recover(e, end.key, name);
       if ("outcome" in r) return (this.halted ??= r.outcome);
       // Another execution (or our lost response) wrote the terminal; a concurrent
       // executor may have rewritten `running` since, so re-project on Exists.

@@ -3,7 +3,7 @@ import { StepHistory } from "./history";
 import type { StepRow } from "./store";
 
 const row = (name: string, extra: Partial<StepRow> = {}): StepRow => ({
-  id: name, runKey: "r", owner: "o", name, output: null, createdAt: 0, ...extra,
+  id: name, key: `r:${name}`, runKey: "r", owner: "o", name, output: null, createdAt: 0, ...extra,
 });
 
 test("resolveName suffixes repeated names", () => {

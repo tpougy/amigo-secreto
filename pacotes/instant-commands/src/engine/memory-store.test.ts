@@ -21,6 +21,7 @@ const cmd = (id: string, over: Partial<CommandRow> = {}): CommandRow => ({
 });
 const step = (id: string): StepRow => ({
   id,
+  key: id,
   runKey: "rk",
   owner: "o",
   name: id,
@@ -194,5 +195,48 @@ describe("MemoryStore crons and locks", () => {
     expect(await s.tryCreateLock("slot", 3)).toBe(true);
     expect(await s.loadCronRun("x")).toBeNull();
     expect(await s.listDueCronRuns(10, 10)).toEqual([]);
+  });
+});
+
+describe("MemoryStore keys, unique attr and created args", () => {
+  test("createStep: same id is StoreExistsError; another id with the same key is StoreUniqueError; getStep by key", async () => {
+    const s = new MemoryStore();
+    await s.transact([{ op: "createStep", row: step("s1") }]);
+    await expect(s.transact([{ op: "createStep", row: step("s1") }])).rejects.toBeInstanceOf(StoreExistsError);
+    await expect(
+      s.transact([{ op: "business", chunk: 1 }, { op: "createStep", row: { ...step("s2"), key: "s1" } }]),
+    ).rejects.toBeInstanceOf(StoreUniqueError);
+    expect(s.businessLog).toEqual([]);
+    expect((await s.getStep("s1"))!.id).toBe("s1");
+    expect(await s.getStep("s2")).toBeNull();
+  });
+
+  test("createCronRun: another id with the same key is StoreUniqueError", async () => {
+    const s = new MemoryStore();
+    const run = { id: "a", key: "k", name: "c", scheduledFor: 1, status: "pending" as const, availableAt: 1, attempts: 0, errorCode: null, createdAt: 1, finishedAt: null };
+    await s.transact([{ op: "createCronRun", row: run }]);
+    await expect(s.transact([{ op: "createCronRun", row: { ...run, id: "b" } }])).rejects.toBeInstanceOf(StoreUniqueError);
+  });
+
+  test("uniqueAttrs: writing the attr updates uniqueValue, so a released key can be reused", async () => {
+    const s = new MemoryStore({ uniqueAttrs: { e: "chave" } });
+    s.seedCommand(cmd("a", { uniqueValue: "u" }));
+    await expect(
+      s.transact([{ op: "createCommand", entity: "e", id: "n", data: { chave: "u" } }]),
+    ).rejects.toBeInstanceOf(StoreUniqueError);
+    await s.transact([{ op: "updateCommand", entity: "e", id: "a", data: { chave: "u:erro:a" } }]);
+    expect((await s.loadCommand("e", "a"))!.uniqueValue).toBe("u:erro:a");
+    await s.transact([{ op: "createCommand", entity: "e", id: "n", data: { chave: "u" } }]);
+    expect((await s.loadCommand("e", "n"))!.uniqueValue).toBe("u");
+  });
+
+  test("createCommand puts non-engine keys in args (not the unique attr)", async () => {
+    const s = new MemoryStore({ uniqueAttrs: { e: "chave" } });
+    await s.transact([
+      { op: "createCommand", entity: "e", id: "n", data: { grupo: "g1", rodada: 2, chave: "k", status: "scheduled", runAt: 5, createdAt: 1, attempts: 0 } },
+    ]);
+    const r = (await s.loadCommand("e", "n"))!;
+    expect(r.args).toEqual({ grupo: "g1", rodada: 2 });
+    expect(r).toMatchObject({ status: "scheduled", runAt: 5, uniqueValue: "k" });
   });
 });

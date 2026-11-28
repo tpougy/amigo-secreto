@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execute, type ExecuteOptions, type Outcome } from "./executor";
 import type { HandlerDef, StepCtx } from "./handler-def";
-import { runKeyFor, stepId } from "./ids";
+import { runKeyFor, stepId, stepKey } from "./ids";
 import { MemoryStore } from "./memory-store";
 import { resolveRetry } from "./retry";
 import type { CommandRow, EngineOp, StepRow } from "./store";
@@ -194,6 +194,7 @@ describe("execute: happy path and exactly-once", () => {
     const { store, run, cmd } = setup(row({ status: "running" }));
     const end: StepRow = {
       id: stepId(RK, "$end"),
+      key: stepKey(RK, "$end"),
       runKey: RK,
       owner: `${ENTITY}:c1`,
       name: "$end",
@@ -551,6 +552,7 @@ describe("review fixes", () => {
       carregar: (s) => {
         store.steps.set(stepId(RK, "$end"), {
           id: stepId(RK, "$end"),
+          key: stepKey(RK, "$end"),
           runKey: RK,
           owner: `${ENTITY}:c1`,
           name: "$end",

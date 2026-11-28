@@ -19,7 +19,12 @@ export function runKeyFor(entity: string, id: string, createdAt: number): string
 }
 
 export function stepId(runKey: string, name: string): string {
-  return uuidv5(`${runKey}:${name}`);
+  return uuidv5(stepKey(runKey, name));
+}
+
+/** The unique `icSteps.key` of a step (the atomic fence; spec 5.2, R9). */
+export function stepKey(runKey: string, name: string): string {
+  return `${runKey}:${name}`;
 }
 
 export function cronRunId(name: string, scheduledFor: number): string {
