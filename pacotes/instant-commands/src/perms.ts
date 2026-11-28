@@ -189,3 +189,6 @@ export function mergePerms<const B extends Record<string, unknown>, const Cs ext
   if (addedRateLimit) out.$rateLimits = rateLimits;
   return out as B & GeneratedPerms<Cs>;
 }
+
+// v2 declaration layer.
+export { perms, semCommandAberto } from "./define/perms";

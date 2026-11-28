@@ -1,8 +1,54 @@
-// Schema of the v2 test app (`instant-commands-teste-v2`). Standalone: does not import v1 src.
+// Schema of the v2 test app (`instant-commands-teste-v2`), declared with `schema()`/`command()`.
 // Applied with testes/v2/push-app-teste.sh.
 import { i } from "@instantdb/core";
+import { command, schema, semCommandAberto } from "../../../src/schema";
 
-const _schema = i.schema({
+const ehOrganizador = "auth.id != null && auth.id in data.ref('grupo.organizador.id')";
+const ehMembro = "auth.id != null && auth.id in data.ref('grupo.participantes.usuario.id')";
+
+export const sortear = command({
+  entity: "sorteios",
+  args: {
+    grupo: command.link("grupos", { reverse: "sorteios", onDelete: "cascade", name: "sorteioGrupo" }),
+    rodada: i.number(),
+  },
+  unique: { args: ["grupo", "rodada"], attr: "chave" },
+  locks: "grupo",
+  bind: { ehOrganizador, ehMembro },
+  allow: {
+    create: "ehOrganizador",
+    view: "ehMembro || ehOrganizador",
+    delete: "ehOrganizador",
+    link: { grupo: "auth.id in linkedData.ref('organizador.id')" },
+  },
+  rateLimit: { limits: [{ capacity: 50, refill: { amount: 50, period: "1 hour", type: "greedy" } }] },
+  result: i.json<{ pares: number }>(),
+  errors: {
+    GRUPO_INEXISTENTE: "O grupo não existe mais.",
+    RODADA_INVALIDA: "Rodada inválida.",
+  },
+  rejected: {
+    duplicate: "Já existe um pedido de sorteio para esta rodada.",
+    rateLimited: "Muitos pedidos de sorteio em pouco tempo.",
+  },
+  defaultErrorMessage: "Não foi possível concluir o sorteio. Tente de novo.",
+  deadline: "10m",
+});
+
+export const reabrir = command({
+  entity: "reaberturas",
+  args: { grupo: command.link("grupos", { reverse: "reaberturas", onDelete: "cascade" }) },
+  bind: { ehOrganizador, semSorteioAberto: semCommandAberto(sortear, "grupo") },
+  allow: {
+    create: "ehOrganizador && semSorteioAberto",
+    view: "ehOrganizador",
+    delete: "ehOrganizador",
+    link: { grupo: "auth.id in linkedData.ref('organizador.id')" },
+  },
+  defaultErrorMessage: "Não foi possível reabrir o grupo.",
+});
+
+const _schema = schema({
   entities: {
     $files: i.entity({
       path: i.string().unique().indexed(),
@@ -12,12 +58,14 @@ const _schema = i.schema({
       email: i.string().unique().indexed().optional(),
     }),
     grupos: i.entity({ titulo: i.string(), status: i.string() }),
+    participantes: i.entity({ nome: i.string() }),
     notas: i.entity({
       chave: i.string().unique().indexed(),
       valor: i.json(),
       criadaEm: i.number(),
     }),
-    // Test command entity (InstantStore contract): engine command attributes + one arg + unique attr.
+    // Command-shaped entity used by the InstantStore contract suite (hand-written: its `chave` and
+    // `rodada` stay optional so the contract can seed rows without them).
     pedidos: i.entity({
       status: i.string().indexed(),
       createdAt: i.number().indexed(),
@@ -35,56 +83,31 @@ const _schema = i.schema({
       rodada: i.number().optional(),
       chave: i.string().unique().indexed().optional(),
     }),
-    // Engine entities, hand-written until Task 9's engineEntities() exists (same names/attrs).
-    icSteps: i.entity({
-      // Atomic "exactly once" fence (R9): `${runKey}:${name}`.
-      key: i.string().unique(),
-      runKey: i.string().indexed(),
-      owner: i.string(),
-      name: i.string(),
-      // Optional: a step/`$end` output may be null, and the server refuses null on a required attr.
-      output: i.json().optional(),
-      outcome: i.json().optional(),
-      createdAt: i.number().indexed(),
-    }),
-    icRuns: i.entity({
-      // Atomic dedupe fence (R9): the run id.
-      key: i.string().unique(),
-      name: i.string(),
-      scheduledFor: i.number(),
-      status: i.string().indexed(),
-      availableAt: i.number().indexed(),
-      attempts: i.number(),
-      errorCode: i.string().optional(),
-      createdAt: i.number(),
-      finishedAt: i.number().optional(),
-    }),
-    icSchedules: i.entity({
-      name: i.string().unique().indexed(),
-      schedule: i.string(),
-      timezone: i.string().optional(),
-      nextRunAt: i.number(),
-      lastRunAt: i.number().optional(),
-    }),
-    icWorker: i.entity({
-      slot: i.string().unique().indexed(),
-      heartbeatAt: i.number(),
-    }),
   },
   links: {
     pedidoGrupo: {
       forward: { on: "pedidos", has: "one", label: "grupo" },
       reverse: { on: "grupos", has: "many", label: "pedidos" },
     },
+    grupoOrganizador: {
+      forward: { on: "grupos", has: "one", label: "organizador" },
+      reverse: { on: "$users", has: "many", label: "gruposOrganizados" },
+    },
+    participanteGrupo: {
+      forward: { on: "participantes", has: "one", label: "grupo", onDelete: "cascade" },
+      reverse: { on: "grupos", has: "many", label: "participantes" },
+    },
+    participanteUsuario: {
+      forward: { on: "participantes", has: "one", label: "usuario" },
+      reverse: { on: "$users", has: "many", label: "participacoes" },
+    },
   },
+  commands: { sortear, reabrir },
 });
 
 type _TestSchemaV2 = typeof _schema;
 interface TestSchemaV2 extends _TestSchemaV2 {}
-// Extended with a marker property: the push must still recognize it as an InstantSchemaDef.
-const schema: TestSchemaV2 = Object.assign(_schema, {
-  commands: { x: { marker: true as const } },
-});
+const testSchema: TestSchemaV2 = _schema;
 
 export type { TestSchemaV2 };
-export default schema;
+export default testSchema;

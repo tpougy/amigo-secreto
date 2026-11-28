@@ -8,3 +8,16 @@ export { commandEntities, commandLinks } from "./schema";
 export type { InputOf, ResultOf, ResultInputOf } from "./types";
 export { isStandardSchema, validateResult } from "./result";
 export type { ResultIssue } from "./result";
+export { LinkArg } from "./define/types";
+export type {
+  CommandSpecV2,
+  CommandDecl,
+  CommandArgs,
+  CommandErrorCode,
+  DeclaredErrorCode,
+  CommandResult,
+  CommandStatusV2,
+  RejectedCode,
+  ReservedErrorCode,
+} from "./define/types";
+export type { SchemaWithCommands } from "./define/schema";
