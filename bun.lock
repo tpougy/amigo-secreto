@@ -105,7 +105,9 @@
         "openworkflow": "0.11.0",
       },
       "devDependencies": {
+        "@instantdb/svelte": "1.0.67",
         "@types/bun": "1.4.5",
+        "svelte": "^5.57.3",
         "typescript": "5.9.3",
         "zod": "4.6.7",
       },
