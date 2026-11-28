@@ -526,6 +526,63 @@ describe("Scheduler: lock and shutdown", () => {
   });
 });
 
+describe("Scheduler: Task 6 review carries", () => {
+  test("the heartbeat keeps refreshing during drain while the lock is held", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const def = makeDef("sorteios", { hooks: { run: () => gate.then(() => 1) } });
+    const { s, store, clock } = setup([def], { lockSlot: "w" });
+    await s.start();
+    store.seedCommand(cmd("sorteios"));
+    await macro();
+    const stopping = s.stop();
+    await clock.advance(15_000);
+    expect(store.locks.get("w")!.heartbeatAt).toBe(T0 + 10_000);
+    release();
+    await stopping;
+    expect(store.locks.has("w")).toBe(false);
+  });
+
+  test("stop() is idempotent: a second call returns the in-progress stop", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const def = makeDef("sorteios", { hooks: { run: () => gate.then(() => 1) } });
+    const { s, store, logs } = setup([def], { lockSlot: "w" });
+    await s.start();
+    store.seedCommand(cmd("sorteios"));
+    await macro();
+    const p1 = s.stop();
+    const p2 = s.stop();
+    expect(p2).toBe(p1);
+    let secondDone = false;
+    void p2.then(() => (secondDone = true));
+    await macro();
+    expect(secondDone).toBe(false);
+    release();
+    await p2;
+    expect(store.locks.has("w")).toBe(false);
+    expect(logs.filter((l) => l.ev === "ic.worker.stopped")).toHaveLength(1);
+  });
+
+  test("a transient store error while waiting for the lock is logged and retried", async () => {
+    const { s, store, clock, logs, status } = setup([makeDef("sorteios")], { lockSlot: "w" });
+    store.inject({ kind: "transient", times: 2, on: "transact" });
+    const c = cmd("sorteios");
+    store.seedCommand(c);
+    let started = false;
+    const p = s.start().then(() => (started = true));
+    await macro();
+    expect(started).toBe(false);
+    expect(logs.find((l) => l.ev === "ic.worker.lock_error")?.f).toEqual({ errorClass: "StoreTransientError" });
+    await clock.advance(10_000);
+    await p;
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("done");
+    expect(logs.filter((l) => l.ev === "ic.worker.lock_error")).toHaveLength(2);
+    await s.stop();
+  });
+});
+
 describe("Scheduler: robustness", () => {
   test("non-determinism under devReplayTwice is logged, not thrown, and not re-run", async () => {
     let runs = 0;

@@ -25,6 +25,8 @@ export type AcquireOptions = {
   timers?: Timers;
   /** Aborting stops the wait with `LockAbortedError`. */
   signal?: AbortSignal;
+  /** With `wait`, a store error is reported here and the attempt retried after `LOCK_RETRY_MS`. */
+  onError?: (e: unknown) => void;
 };
 
 /** One non-waiting attempt: create, or take over a stale lock. */
@@ -45,7 +47,15 @@ export async function acquireLock(store: Store, slot: string, o: AcquireOptions)
   const timers = o.timers ?? realTimers;
   for (;;) {
     if (o.signal?.aborted) throw new LockAbortedError("lock wait aborted");
-    if (await tryOnce(store, slot, now())) return;
+    let got: boolean;
+    try {
+      got = await tryOnce(store, slot, now());
+    } catch (e) {
+      if (!o.wait) throw e;
+      o.onError?.(e);
+      got = false;
+    }
+    if (got) return;
     if (!o.wait) throw new LockHeldError(`instant-commands: worker lock "${slot}" is held`);
     await new Promise<void>((resolve) => {
       const h = timers.set(done, LOCK_RETRY_MS);

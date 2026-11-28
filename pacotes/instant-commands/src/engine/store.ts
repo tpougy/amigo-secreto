@@ -52,6 +52,10 @@ export type EngineOp =
   /** Always upsert:false: refused when the command does not exist. */
   | { op: "updateCommand"; entity: string; id: string; data: Partial<CommandRow> & Record<string, unknown> }
   | { op: "createCommand"; entity: string; id: string; data: Record<string, unknown> }
+  /** icRuns create: refused (StoreExistsError) when the id exists; that is the cron dedupe fence. */
+  | { op: "createCronRun"; row: CronRunRow }
+  /** icRuns update, always upsert:false: refused when the run does not exist. */
+  | { op: "updateCronRun"; id: string; data: Partial<CronRunRow> }
   /** Opaque Instant chunk; the engine never looks inside. */
   | { op: "business"; chunk: unknown };
 

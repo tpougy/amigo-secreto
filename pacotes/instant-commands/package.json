@@ -14,10 +14,11 @@
     "test": "tsc --noEmit -p . && bun --env-file=../../.env test src testes/integracao testes/v2/integracao"
   },
   "dependencies": {
-    "@instantdb/core": "1.0.67",
     "@instantdb/admin": "1.0.67",
-    "openworkflow": "0.11.0",
-    "@standard-schema/spec": "1.1.0"
+    "@instantdb/core": "1.0.67",
+    "@standard-schema/spec": "1.1.0",
+    "croner": "9.1.0",
+    "openworkflow": "0.11.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",

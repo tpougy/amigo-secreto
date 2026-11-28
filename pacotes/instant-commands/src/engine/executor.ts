@@ -4,7 +4,16 @@
 // Unlike OpenWorkflow, steps that write return `commit`/`done`, and the business
 // chunks are applied in the same transaction that creates the step row, so the
 // deterministic step id makes each write apply exactly once.
-import { COMMIT, isCommitResult, type CommitResult, type HandlerDef, type RunCtx, type StepCtx, type StepFn } from "./handler-def";
+import {
+  COMMIT,
+  isCommitResult,
+  type CommitResult,
+  type CronDef,
+  type HandlerDef,
+  type RunCtx,
+  type StepCtx,
+  type StepFn,
+} from "./handler-def";
 import { StepHistory } from "./history";
 import { runKeyFor, scheduledId, stepId } from "./ids";
 import { backoffMs, parseDuration } from "./retry";
@@ -13,6 +22,7 @@ import {
   StoreMissingError,
   StoreTransientError,
   type CommandRow,
+  type CronRunRow,
   type EngineOp,
   type StepRow,
   type Store,
@@ -40,6 +50,11 @@ export type ExecuteOptions = {
   version?: string;
   /** Injectable timers for the phase buffer (tests). */
   timers?: Timers;
+};
+
+export type ExecuteCronOptions = Omit<ExecuteOptions, "def" | "row" | "version"> & {
+  cron: CronDef;
+  row: CronRunRow;
 };
 
 /** Max business operations in a single commit/done. */
@@ -81,7 +96,104 @@ const defaultTimers: Timers = {
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
-export async function execute(o: ExecuteOptions): Promise<Outcome> {
+/** The row an execution reads and writes: a command, or a cron run (icRuns). */
+type OwnerRow = Pick<CommandRow, "id" | "status" | "attempts" | "createdAt"> & Partial<CommandRow>;
+
+/**
+ * Where an execution keeps its state. Commands write their own row; cron runs write
+ * an icRuns row. Steps, replay, retry and the `$end` fence are shared.
+ */
+type Owner = {
+  /** `icSteps.owner`. */
+  label: string;
+  logFields: Record<string, unknown>;
+  /** Whether `ctx.progress` writes a `phase` (icRuns has no phase). */
+  tracksPhase: boolean;
+  runKey(row: OwnerRow): string;
+  load(): Promise<OwnerRow | null>;
+  /** Always upsert:false. */
+  update(data: Record<string, unknown>): EngineOp;
+  /** The row fields that mirror a terminal outcome (the `$end` row is the source of truth). */
+  projection(t: TerminalOutcome, finishedAt: number): Record<string, unknown>;
+};
+
+type CoreOptions = Omit<ExecuteOptions, "row"> & { row: OwnerRow; owner: Owner };
+
+function commandOwner(store: Store, def: HandlerDef, row: CommandRow): Owner {
+  const entity = def.command.entity;
+  return {
+    label: `${entity}:${row.id}`,
+    logFields: { entity, command: row.id },
+    tracksPhase: true,
+    runKey: (r) => runKeyFor(entity, r.id, r.createdAt),
+    load: () => store.loadCommand(entity, row.id),
+    update: (data) => ({ op: "updateCommand", entity, id: row.id, data }),
+    projection: (t, finishedAt) => {
+      const data: Record<string, unknown> = { status: t.status };
+      if (t.status === "done") {
+        data.result = t.result ?? null;
+        // Clear the bookkeeping left by earlier retries.
+        data.errorCode = null;
+        data.error = null;
+      }
+      if (t.status === "failed") {
+        const code = t.errorCode ?? UNEXPECTED;
+        const { errors, defaultErrorMessage } = def.command;
+        data.errorCode = code;
+        data.error = Object.hasOwn(errors, code) ? errors[code] : defaultErrorMessage;
+      }
+      data.finishedAt = finishedAt;
+      data.phase = null;
+      return data;
+    },
+  };
+}
+
+/** icRuns fields the engine writes; anything else (phase, version, deadlineAt) is dropped. */
+const CRON_RUN_FIELDS = ["status", "availableAt", "attempts", "errorCode", "finishedAt"] as const;
+
+function cronOwner(store: Store, cron: CronDef, row: CronRunRow): Owner {
+  return {
+    label: `icRuns:${row.id}`,
+    logFields: { cron: cron.name, run: row.id },
+    tracksPhase: false,
+    // Spec 5.1: a cron run's runKey is the run id itself.
+    runKey: (r) => r.id,
+    load: () => store.loadCronRun(row.id),
+    update: (data) => {
+      const picked: Partial<CronRunRow> = {};
+      for (const k of CRON_RUN_FIELDS) if (k in data) (picked as Record<string, unknown>)[k] = data[k];
+      return { op: "updateCronRun", id: row.id, data: picked };
+    },
+    projection: (t, finishedAt) => ({
+      status: t.status,
+      errorCode: t.status === "done" ? null : (t.errorCode ?? UNEXPECTED),
+      finishedAt,
+    }),
+  };
+}
+
+/** A cron seen as a handler with no declared errors, no deadline and no queue age. */
+function cronHandlerDef(cron: CronDef): HandlerDef {
+  return {
+    command: { name: cron.name, entity: "icRuns", errors: {}, defaultErrorMessage: "", maxQueueAgeMs: null },
+    retry: cron.retry,
+    steps: cron.steps,
+    run: (ctx) => cron.run(ctx),
+  };
+}
+
+export function execute(o: ExecuteOptions): Promise<Outcome> {
+  return executeCore({ ...o, owner: commandOwner(o.store, o.def, o.row) });
+}
+
+/** Runs one cron run through the same machinery; runKey = run id, terminal on icRuns. */
+export function executeCron(o: ExecuteCronOptions): Promise<Outcome> {
+  const { cron, ...rest } = o;
+  return executeCore({ ...rest, def: cronHandlerDef(cron), owner: cronOwner(o.store, cron, o.row) });
+}
+
+async function executeCore(o: CoreOptions): Promise<Outcome> {
   const ex = new Execution(o);
   try {
     const out = await ex.start();
@@ -131,8 +243,7 @@ function outcomeOf(t: TerminalOutcome): Outcome {
 type Recovery = { applied: StepRow; via: "exists" | "transient" } | { outcome: Outcome };
 
 class Execution {
-  private readonly entity: string;
-  private row!: CommandRow;
+  private row!: OwnerRow;
   private runKey!: string;
   private history!: StepHistory;
   /** Set once this execution has an outcome; later steps and phase writes are dropped. */
@@ -158,17 +269,12 @@ class Execution {
   /** The terminal was decided at start, before `run` was called. */
   endedBeforeRun = false;
 
-  constructor(private readonly o: ExecuteOptions) {
-    this.entity = o.def.command.entity;
+  constructor(private readonly o: CoreOptions) {
     this.timers = o.timers ?? defaultTimers;
   }
 
-  private get owner(): string {
-    return `${this.entity}:${this.row.id}`;
-  }
-
   private log(ev: string, f: Record<string, unknown> = {}): void {
-    this.o.log(ev, { entity: this.entity, command: this.o.row.id, ...f });
+    this.o.log(ev, { ...this.o.owner.logFields, ...f });
   }
 
   private gone(reason: string): Outcome {
@@ -179,16 +285,16 @@ class Execution {
   // ---- start -------------------------------------------------------------
 
   async start(): Promise<Outcome> {
-    const { store, def } = this.o;
-    let row: CommandRow | null;
+    const { store, def, owner } = this.o;
+    let row: OwnerRow | null;
     let steps: StepRow[];
     try {
-      row = await store.loadCommand(this.entity, this.o.row.id);
+      row = await owner.load();
       if (!row) return this.gone("missing");
       // A sibling may already have marked it failed/cancelled: never touch it.
       if (TERMINAL_STATUS.has(row.status)) return this.gone("terminal");
       this.row = row;
-      this.runKey = runKeyFor(this.entity, row.id, row.createdAt);
+      this.runKey = owner.runKey(row);
       steps = await store.listSteps(this.runKey);
     } catch (e) {
       return this.startError(e, false);
@@ -207,17 +313,17 @@ class Execution {
     if (this.o.version !== undefined) data.version = this.o.version;
     if (row.deadlineAt == null && def.command.deadlineMs != null) data.deadlineAt = this.o.now() + def.command.deadlineMs;
     try {
-      await store.transact([{ op: "updateCommand", entity: this.entity, id: row.id, data }]);
+      await store.transact([owner.update(data)]);
     } catch (e) {
       if (e instanceof StoreMissingError) return this.gone("missing");
       return this.startError(e, true);
     }
-    this.row = { ...row, ...data } as CommandRow;
+    this.row = { ...row, ...data } as OwnerRow;
     return this.runHandler();
   }
 
   /** Cancellation, deadline and queue age, checked before `run` is called. */
-  private beforeRun(row: CommandRow): Promise<Outcome> | null {
+  private beforeRun(row: OwnerRow): Promise<Outcome> | null {
     const now = this.o.now();
     if (row.cancelRequested === true) return this.cancel(null);
     if (row.deadlineAt != null && now >= row.deadlineAt) return this.expire(null, "deadline");
@@ -252,9 +358,7 @@ class Execution {
   private async reproject(end: StepRow): Promise<Outcome> {
     const t = end.outcome!;
     try {
-      await this.o.store.transact([
-        { op: "updateCommand", entity: this.entity, id: this.row.id, data: this.projection(t, end.createdAt) },
-      ]);
+      await this.o.store.transact([this.o.owner.update(this.o.owner.projection(t, end.createdAt))]);
     } catch (e) {
       if (e instanceof StoreMissingError) return this.gone("missing");
       // Best effort: the scheduler's periodic scan repairs the projection later.
@@ -269,7 +373,7 @@ class Execution {
   private async runHandler(): Promise<Outcome> {
     let ret: unknown;
     try {
-      ret = await this.o.def.run(this.runCtx(), this.row.args);
+      ret = await this.o.def.run(this.runCtx(), this.row.args ?? {});
     } catch (e) {
       if (this.halted) return this.halted;
       if (e instanceof FailSignal) return this.failWithCode(e.code, null);
@@ -287,7 +391,8 @@ class Execution {
   private stepCtx(): StepCtx {
     return {
       db: this.o.db,
-      command: this.row,
+      // A cron run has no command; its context type omits `command`.
+      command: this.row as CommandRow,
       done: (ops, result): CommitResult => ({ [COMMIT]: "done", ops, output: result }),
       commit: (ops, output): CommitResult => ({ [COMMIT]: "commit", ops, output }),
       fail: (code): never => {
@@ -384,9 +489,9 @@ class Execution {
     this.stepsStarted = true;
     if (this.row.deadlineAt != null && this.o.now() >= this.row.deadlineAt) return this.expire(name, "deadline");
     if (first) return null;
-    let c: CommandRow | null;
+    let c: OwnerRow | null;
     try {
-      c = await this.o.store.loadCommand(this.entity, this.row.id);
+      c = await this.o.owner.load();
     } catch (e) {
       return this.stepError(e, name);
     }
@@ -428,7 +533,7 @@ class Execution {
     try {
       await this.o.store.transact([
         { op: "createStep", row },
-        { op: "updateCommand", entity: this.entity, id: this.row.id, data },
+        this.o.owner.update(data),
       ]);
     } catch (e) {
       const r = await this.recover(e, row.id, name);
@@ -445,7 +550,7 @@ class Execution {
     return {
       id: stepId(this.runKey, name),
       runKey: this.runKey,
-      owner: this.owner,
+      owner: this.o.owner.label,
       name,
       output,
       createdAt: this.o.now(),
@@ -464,7 +569,7 @@ class Execution {
         return { outcome: await this.stepError(err, name) };
       }
       if (err instanceof StoreMissingError) {
-        const c = await store.loadCommand(this.entity, this.row.id);
+        const c = await this.o.owner.load();
         if (!c) return { outcome: this.gone("missing") };
         // A business update without upsert hit a missing entity.
         return { outcome: await this.stepError(err, name) };
@@ -513,7 +618,7 @@ class Execution {
     const tx: EngineOp[] = [
       ...ops.map(txOp),
       { op: "createStep", row },
-      { op: "updateCommand", entity: this.entity, id: this.row.id, data: guard },
+      this.o.owner.update(guard),
     ];
     try {
       await this.o.store.transact(tx);
@@ -563,26 +668,6 @@ class Execution {
     return this.terminal({ status: "cancelled" }, name, []);
   }
 
-  /** The row fields that mirror a terminal outcome (the `$end` row is the source of truth). */
-  private projection(t: TerminalOutcome, finishedAt: number): Record<string, unknown> {
-    const data: Record<string, unknown> = { status: t.status };
-    if (t.status === "done") {
-      data.result = t.result ?? null;
-      // Clear the bookkeeping left by earlier retries.
-      data.errorCode = null;
-      data.error = null;
-    }
-    if (t.status === "failed") {
-      const code = t.errorCode ?? UNEXPECTED;
-      const { errors, defaultErrorMessage } = this.o.def.command;
-      data.errorCode = code;
-      data.error = Object.hasOwn(errors, code) ? errors[code] : defaultErrorMessage;
-    }
-    data.finishedAt = finishedAt;
-    data.phase = null;
-    return data;
-  }
-
   /** On failed/cancelled, renames the unique value so the key can be requested again. */
   private uniqueRelease(t: TerminalOutcome): Record<string, unknown> {
     const attr = this.o.def.command.uniqueAttr;
@@ -626,12 +711,7 @@ class Execution {
     const end = this.stepRow(END, name ? { step: name } : null, { outcome: t });
     const tx: EngineOp[] = business.map(txOp);
     if (name && t.status === "done") tx.push({ op: "createStep", row: this.stepRow(name, t.result) });
-    tx.push({
-      op: "updateCommand",
-      entity: this.entity,
-      id: this.row.id,
-      data: { ...this.projection(t, now), ...this.uniqueRelease(t) },
-    });
+    tx.push(this.o.owner.update({ ...this.o.owner.projection(t, now), ...this.uniqueRelease(t) }));
     tx.push({ op: "createStep", row: end });
     let outcome: Outcome;
     let ours = true;
@@ -659,7 +739,7 @@ class Execution {
   }
 
   private failureInfo(t: TerminalOutcome) {
-    return { command: this.row, code: t.errorCode ?? UNEXPECTED, db: this.o.db };
+    return { command: this.row as CommandRow, code: t.errorCode ?? UNEXPECTED, db: this.o.db };
   }
 
   /**
@@ -709,7 +789,7 @@ class Execution {
   /** upsert:false write of retry fields; returns `gone` when the command was deleted. */
   private async writeRetry(data: Record<string, unknown>): Promise<Outcome | null> {
     try {
-      await this.o.store.transact([{ op: "updateCommand", entity: this.entity, id: this.row.id, data }]);
+      await this.o.store.transact([this.o.owner.update(data)]);
     } catch (e) {
       if (e instanceof StoreMissingError) return this.gone("missing");
       // Best effort: the scheduler still retries at `at`; the row keeps the old values.
@@ -721,7 +801,7 @@ class Execution {
   // ---- phase buffer ------------------------------------------------------
 
   private progress(phase: string): void {
-    if (this.halted || this.finishing || this.replayOnly) return;
+    if (this.halted || this.finishing || this.replayOnly || !this.o.owner.tracksPhase) return;
     this.pendingPhase = phase;
     if (this.timer === undefined) this.timer = this.timers.set(() => this.flushPhase(), PHASE_BUFFER_MS);
   }
@@ -745,7 +825,7 @@ class Execution {
     if (this.halted || this.finishing) return;
     const phase = this.takePhase();
     if (phase === undefined) return;
-    const op: EngineOp = { op: "updateCommand", entity: this.entity, id: this.row.id, data: { phase } };
+    const op = this.o.owner.update({ phase });
     this.phaseWrite = this.phaseWrite.then(() =>
       this.o.store.transact([op]).catch((e) => this.log("ic.phase_write_error", { errorClass: className(e) })),
     );
@@ -767,7 +847,7 @@ class Execution {
     rx.replayOnly = true;
     rx.replayEnd = rx.history.end();
     try {
-      await this.o.def.run(rx.runCtx(), this.row.args);
+      await this.o.def.run(rx.runCtx(), this.row.args ?? {});
     } catch {
       // Halts and handler errors are expected here; only new steps matter.
     }

@@ -84,6 +84,7 @@ export class MemoryStore implements Store {
     // Stage on copies so any refusal leaves the store untouched.
     const commands = new Map(this.commands);
     const steps = new Map(this.steps);
+    const cronRuns = new Map(this.cronRuns);
     const business: unknown[] = [];
     for (const op of ops) {
       if (op.op === "createStep") {
@@ -110,12 +111,20 @@ export class MemoryStore implements Store {
         } as CommandRow;
         this.checkUnique(commands, key, created);
         commands.set(key, created);
+      } else if (op.op === "createCronRun") {
+        if (cronRuns.has(op.row.id)) throw new StoreExistsError("Creating entities that exist");
+        cronRuns.set(op.row.id, { ...op.row });
+      } else if (op.op === "updateCronRun") {
+        const cur = cronRuns.get(op.id);
+        if (!cur) throw new StoreMissingError("Updating entities that don't exist");
+        cronRuns.set(op.id, { ...cur, ...structuredClone(op.data), id: op.id });
       } else {
         business.push(op.chunk);
       }
     }
     this.commands = commands;
     this.steps = steps;
+    this.cronRuns = cronRuns;
     this.businessLog.push(...business);
     this.notify();
     if (lose) throw new StoreTransientError("injected: response lost after apply");
