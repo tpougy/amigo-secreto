@@ -6,6 +6,7 @@
 // entities, so each step row is created under a fresh entity id; the logical
 // deterministic id is `uuidv5(key)` (= `stepId`), and lookups go by `key`.
 import { id as randomId, InstantAPIError, type InstantAdminDatabase } from "@instantdb/admin";
+import type { Timers } from "./executor";
 import { uuidv5 } from "./ids";
 import {
   StoreExistsError,
@@ -41,10 +42,6 @@ const ENGINE_ATTRS = [
 const ENGINE_ATTR_SET = new Set<string>(ENGINE_ATTRS);
 const CRON_RUN_FIELDS = ["key", "name", "scheduledFor", "status", "availableAt", "attempts", "errorCode", "createdAt", "finishedAt"] as const;
 
-/** icWorker id of a lock slot (`slot` is also unique). */
-export function lockId(slot: string): string {
-  return uuidv5(`icWorker:${slot}`);
-}
 /** icSchedules id of a cron (`name` is also unique). */
 export function scheduleId(name: string): string {
   return uuidv5(`icSchedules:${name}`);
@@ -103,11 +100,21 @@ function stripUndefined(o: Record<string, unknown>, dropNull: boolean): Record<s
 
 type LinkInfo = { label: string; many: boolean };
 
+/** Resubscribe delays after a subscription error, as in v1 (`src/worker/subscription.ts`). */
+export const SUBSCRIBE_BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
+
+const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
 export class InstantStore implements Store {
   private readonly db: InstantAdminDatabase<any>;
   private readonly entities: string[];
   private readonly uniqueAttrs: Record<string, string | undefined>;
   private readonly log: (ev: string, f: Record<string, unknown>) => void;
+  private readonly timers: Timers;
+  private readonly backoffMs: number[];
   private readonly links = new Map<string, LinkInfo[]>();
 
   constructor(
@@ -116,12 +123,17 @@ export class InstantStore implements Store {
       entities: string[];
       uniqueAttrs: Record<string, string | undefined>;
       log?: (ev: string, f: Record<string, unknown>) => void;
+      /** Timers for the subscription backoff (tests). */
+      timers?: Timers;
+      backoffMs?: number[];
     },
   ) {
     this.db = db;
     this.entities = o.entities;
     this.uniqueAttrs = o.uniqueAttrs;
     this.log = o.log ?? (() => {});
+    this.timers = o.timers ?? realTimers;
+    this.backoffMs = o.backoffMs?.length ? o.backoffMs : SUBSCRIBE_BACKOFF_MS;
   }
 
   now(): number {
@@ -229,9 +241,13 @@ export class InstantStore implements Store {
     await this.run(() => this.db.transact(this.tx.icSchedules[scheduleId(name)].update({ name, ...rest })));
   }
 
+  /**
+   * The lock row is created under a fresh entity id with `slot` unique: like the step
+   * guard (R9), only a unique value across different entities is an atomic fence.
+   */
   async tryCreateLock(slot: string, now: number): Promise<boolean> {
     try {
-      await this.run(() => this.db.transact(this.tx.icWorker[lockId(slot)].create({ slot, heartbeatAt: now })));
+      await this.run(() => this.db.transact(this.tx.icWorker[randomId()].create({ slot, heartbeatAt: now })));
       return true;
     } catch (e) {
       if (e instanceof StoreExistsError || e instanceof StoreUniqueError) return false;
@@ -239,13 +255,21 @@ export class InstantStore implements Store {
     }
   }
 
+  private async lockRowId(slot: string): Promise<string | null> {
+    const r = await this.query({ icWorker: { $: { where: { slot } } } });
+    return r.icWorker?.[0]?.id ?? null;
+  }
+
   async heartbeatLock(slot: string, now: number): Promise<void> {
-    // upsert:false: a late heartbeat after a release must not recreate the lock.
-    await this.run(() => this.db.transact(this.tx.icWorker[lockId(slot)].update({ heartbeatAt: now }, { upsert: false })));
+    const id = await this.lockRowId(slot);
+    if (!id) throw new StoreMissingError("Updating entities that don't exist");
+    // upsert:false: a heartbeat racing a release must not recreate the lock.
+    await this.run(() => this.db.transact(this.tx.icWorker[id].update({ heartbeatAt: now }, { upsert: false })));
   }
 
   async releaseLock(slot: string): Promise<void> {
-    await this.run(() => this.db.transact(this.tx.icWorker[lockId(slot)].delete()));
+    const id = await this.lockRowId(slot);
+    if (id) await this.run(() => this.db.transact(this.tx.icWorker[id].delete()));
   }
 
   // ---- reads ------------------------------------------------------------
@@ -343,32 +367,72 @@ export class InstantStore implements Store {
 
   /**
    * Live query on the entity's `pending` rows; every delivery passes the full current set
-   * (repeats are normal, as in v1). On error the subscription is closed and the class
-   * logged; the discovery's periodic resubscribe opens a fresh one.
+   * (repeats are normal). Same re-delivery logic as v1: on an error the subscription is
+   * closed and reopened after a backoff (1/2/5/10/30 s) that resets on the first good
+   * delivery; a generation counter keeps a stale subscription from delivering. A reopened
+   * subscription receives the current state, so rows that arrived meanwhile are delivered.
    */
   subscribePending(entity: string, onChange: (rows: CommandRow[]) => void): () => void {
-    let closed = false;
-    let sub: { close(): void } | undefined;
-    const close = () => {
-      closed = true;
+    const query = this.commandQuery(entity, { where: { status: "pending" } });
+    let stopped = false;
+    let generation = 0;
+    let failures = 0;
+    let current: { close(): void } | undefined;
+    let timer: unknown;
+    const closeCurrent = () => {
       try {
-        sub?.close();
+        current?.close();
       } catch {
         // best effort
       }
+      current = undefined;
     };
-    sub = (this.db as any).subscribeQuery(this.commandQuery(entity, { where: { status: "pending" } }), (payload: any) => {
-      if (closed) return;
-      if (payload?.type === "error" || payload?.error) {
-        this.log("ic.store.subscription_error", { entity, errorClass: className(payload.error) });
-        close();
+    const fail = (mine: number, error: unknown) => {
+      this.log("ic.store.subscription_error", { entity, errorClass: className(error) });
+      if (stopped || mine !== generation) return;
+      generation++;
+      closeCurrent();
+      const wait = this.backoffMs[Math.min(failures, this.backoffMs.length - 1)]!;
+      failures++;
+      timer = this.timers.set(open, wait);
+    };
+    const open = () => {
+      timer = undefined;
+      if (stopped) return;
+      const mine = ++generation;
+      try {
+        current = (this.db as any).subscribeQuery(query, (payload: any) => {
+          if (stopped || mine !== generation) return;
+          if (payload?.type === "error" || payload?.error) return fail(mine, payload.error);
+          let rows: CommandRow[];
+          try {
+            rows = ((payload?.data?.[entity] ?? []) as Record<string, any>[]).map((x) => this.toRow(entity, x));
+          } catch (e) {
+            this.log("ic.store.subscription_row_error", { entity, errorClass: className(e) });
+            return;
+          }
+          failures = 0;
+          try {
+            onChange(rows);
+          } catch (e) {
+            this.log("ic.store.subscription_handler_error", { entity, errorClass: className(e) });
+          }
+        });
+      } catch (e) {
+        fail(mine, e);
         return;
       }
-      const rows = ((payload?.data?.[entity] ?? []) as Record<string, any>[]).map((x) => this.toRow(entity, x));
-      onChange(rows);
-    });
-    if (closed) close();
-    return close;
+      // A synchronous error delivered during subscribeQuery already moved the generation.
+      if (mine !== generation) closeCurrent();
+    };
+    open();
+    return () => {
+      stopped = true;
+      generation++;
+      if (timer !== undefined) this.timers.clear(timer);
+      timer = undefined;
+      closeCurrent();
+    };
   }
 
   async getSchedule(name: string): Promise<ScheduleRow | null> {
@@ -387,7 +451,7 @@ export class InstantStore implements Store {
   private toCronRun(x: Record<string, any>): CronRunRow {
     return {
       id: x.id,
-      key: x.key ?? x.id,
+      key: x.key,
       name: x.name,
       scheduledFor: x.scheduledFor,
       status: x.status,

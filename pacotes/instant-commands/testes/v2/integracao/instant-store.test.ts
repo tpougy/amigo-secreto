@@ -1,8 +1,9 @@
 // Store contract against the real server (v2 test app). Only this suite uses the
-// `pedidos` and engine entities in that app, so leftovers of a crashed run are purged first.
+// `pedidos` and engine entities in that app, so leftovers of a crashed run are purged first;
+// each test then deletes only what its own harness created.
 import { beforeAll } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { InstantStore, lockId, scheduleId } from "../../../src/engine/instant-store";
+import { InstantStore, scheduleId } from "../../../src/engine/instant-store";
 import type { CommandRow } from "../../../src/engine/store";
 import { describeStoreContract } from "../../../src/engine/store-contract";
 import { adminIC2, novoPrefixo } from "../helpers";
@@ -20,13 +21,13 @@ async function purge(entity: string): Promise<void> {
 }
 
 beforeAll(async () => {
-  for (const e of ["pedidos", "icRuns", "icWorker", "icSchedules"]) await purge(e);
+  for (const e of ["pedidos", "icRuns", "icWorker", "icSchedules", "icSteps"]) await purge(e);
 }, 60_000);
 
 describeStoreContract(
   "InstantStore",
   async () => {
-    const started = Date.now() - 1000;
+    const started = Date.now();
     const ids: string[] = [];
     const tags: string[] = [];
     const groups: string[] = [];
@@ -51,17 +52,22 @@ describeStoreContract(
       },
       async cleanup() {
         const ops: unknown[] = [];
-        for (const x of ids) {
-          ops.push(db.tx.pedidos[x].delete(), db.tx.icRuns[x].delete());
-          ops.push(db.tx.icWorker[lockId(x)].delete(), db.tx.icSchedules[scheduleId(x)].delete());
+        for (const x of ids) ops.push(db.tx.pedidos[x].delete(), db.tx.icRuns[x].delete(), db.tx.icSchedules[scheduleId(x)].delete());
+        if (ids.length) {
+          // Lock rows live under random ids (found by slot); steps by runKey (store cases)
+          // or owner (executor cases, `pedidos:<id>`).
+          const owners = ids.map((x) => `pedidos:${x}`);
+          const w = await db.query({ icWorker: { $: { where: { slot: { $in: ids } } } } });
+          for (const l of w.icWorker) ops.push(db.tx.icWorker[l.id].delete());
+          const byRun = await db.query({ icSteps: { $: { where: { runKey: { $in: ids } } } } });
+          const byOwner = await db.query({ icSteps: { $: { where: { owner: { $in: owners } } } } });
+          for (const s of [...byRun.icSteps, ...byOwner.icSteps]) ops.push(db.tx.icSteps[s.id].delete());
         }
         for (const g of groups) ops.push(db.tx.grupos[g].delete());
         for (const tag of tags) {
           const r = await db.query({ grupos: { $: { where: { titulo: tagOf(tag) } } } });
           for (const g of r.grupos) ops.push(db.tx.grupos[g.id].delete());
         }
-        const steps = await db.query({ icSteps: { $: { where: { createdAt: { $gte: started } } } } });
-        for (const s of steps.icSteps) ops.push(db.tx.icSteps[s.id].delete());
         for (let i = 0; i < ops.length; i += 200) await db.transact(ops.slice(i, i + 200));
       },
       id() {

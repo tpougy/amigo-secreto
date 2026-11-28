@@ -128,6 +128,22 @@ describe("Scheduler: discovery", () => {
     await s.stop();
   });
 
+  test("subscription down: a pending command is still picked up by the periodic poll", async () => {
+    const clock = new FakeClock();
+    const store = new MemoryStore({ now: clock.now });
+    store.subscribePending = () => () => {}; // a subscription that never delivers
+    const { s, status } = setup([makeDef("sorteios")], { pollMs: 30_000 }, { store, clock });
+    await s.start();
+    const c = cmd("sorteios");
+    store.seedCommand(c);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("pending");
+    await clock.advance(30_000);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("done");
+    await s.stop();
+  });
+
   test("running seeded before start is resumed", async () => {
     const { s, store, status } = setup([makeDef("sorteios")]);
     const c = cmd("sorteios", { status: "running" });

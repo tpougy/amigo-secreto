@@ -16,7 +16,7 @@ import {
 export type Fault =
   | { kind: "loseResponse"; when: (ops: EngineOp[]) => boolean }
   | { kind: "transient"; times: number; on?: "transact" | "read" }
-  | { kind: "rejectBusiness"; when: (chunk: unknown) => boolean; as: "missing" | "rejected" };
+  | { kind: "rejectBusiness"; when: (chunk: unknown) => boolean; as: "missing" | "rejected" | "unique" | "exists" };
 
 type Sub = { entity: string; fn: (rows: CommandRow[]) => void; last: string };
 
@@ -103,9 +103,10 @@ export class MemoryStore implements Store {
       if (f.kind !== "rejectBusiness") continue;
       for (const op of ops) {
         if (op.op === "business" && f.when(op.chunk)) {
-          throw f.as === "missing"
-            ? new StoreMissingError("injected: updating entities that don't exist")
-            : new StoreRejectedError("injected rejection");
+          if (f.as === "missing") throw new StoreMissingError("injected: updating entities that don't exist");
+          if (f.as === "unique") throw new StoreUniqueError("injected: record-not-unique");
+          if (f.as === "exists") throw new StoreExistsError("injected: creating entities that exist");
+          throw new StoreRejectedError("injected rejection");
         }
       }
     }

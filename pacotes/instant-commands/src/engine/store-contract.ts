@@ -399,6 +399,20 @@ export function describeStoreContract(name: string, make: () => Promise<Contract
       await h.store.releaseLock(slot);
     });
 
+    t("lock: two concurrent tryCreateLock on the same slot, exactly one wins (several rounds)", async () => {
+      for (let i = 0; i < 5; i++) {
+        const slot = h.id();
+        const got = await Promise.all([h.store.tryCreateLock(slot, 1), h.store.tryCreateLock(slot, 2)]);
+        expect(got.filter(Boolean).length).toBe(1);
+        // a stale-lock takeover race: both release, then both create
+        await Promise.all([h.store.releaseLock(slot), h.store.releaseLock(slot)]);
+        const again = await Promise.all([h.store.tryCreateLock(slot, 3), h.store.tryCreateLock(slot, 4)]);
+        expect(again.filter(Boolean).length).toBe(1);
+        await h.store.releaseLock(slot);
+        expect(await h.store.readLock(slot)).toBeNull();
+      }
+    });
+
     // ---- executor over the store -------------------------------------------
 
     type Hooks = { carregar?: (s: StepCtx) => unknown; gravar?: (s: StepCtx, carga: any) => unknown };

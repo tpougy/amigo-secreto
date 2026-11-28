@@ -489,6 +489,42 @@ describe("edge cases", () => {
   });
 });
 
+describe("business collision without a guard row (R9)", () => {
+  for (const as of ["unique", "exists"] as const) {
+    test(`done chunk refused as ${as} with no step row: step error (retry, then failed), never applied`, async () => {
+      const { store, run, cmd, end } = setup();
+      store.inject({ kind: "rejectBusiness", when: (c) => c === CHUNK, as });
+      const { def } = makeDef();
+      def.retry = resolveRetry({ maximumAttempts: 3 });
+      expect((await run(def)).kind).toBe("retry");
+      expect(cmd()).toMatchObject({ status: "running", attempts: 1, errorCode: "UNEXPECTED" });
+      expect((await run(def)).kind).toBe("retry");
+      expect(await run(def)).toEqual({ kind: "failed", code: "UNEXPECTED" });
+      expect(store.businessLog).toEqual([]);
+      expect(store.steps.get(stepId(RK, "gravar"))).toBeUndefined();
+      expect(end()?.outcome).toEqual({ status: "failed", errorCode: "UNEXPECTED" });
+    });
+
+    test(`commit chunk refused as ${as} with no step row: retried, not memoized`, async () => {
+      const { store, run } = setup();
+      let refuse = true;
+      store.inject({ kind: "rejectBusiness", when: (c) => refuse && c === CHUNK, as });
+      const { def, calls } = makeDef({
+        run: async (ctx) => {
+          await ctx.step("gravarParcial", (s: StepCtx) => s.commit([CHUNK], { ok: true }));
+          return ctx.steps.gravar!({ n: 1 });
+        },
+      });
+      expect((await run(def)).kind).toBe("retry");
+      expect(store.steps.get(stepId(RK, "gravarParcial"))).toBeUndefined();
+      refuse = false;
+      expect((await run(def)).kind).toBe("done");
+      expect(store.businessLog).toEqual([CHUNK, CHUNK]);
+      expect(calls.gravar).toBe(1);
+    });
+  }
+});
+
 describe("terminals that keep failing escalate (I1)", () => {
   const three = () => resolveRetry({ maximumAttempts: 3 });
 

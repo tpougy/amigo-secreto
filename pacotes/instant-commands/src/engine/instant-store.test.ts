@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { InstantAPIError } from "@instantdb/admin";
-import { classifyInstantError } from "./instant-store";
+import { classifyInstantError, InstantStore } from "./instant-store";
 import { StoreExistsError, StoreMissingError, StoreRejectedError, StoreTransientError, StoreUniqueError } from "./store";
 
 const api = (status: number, type: string, message = "") => new InstantAPIError({ status, body: { type, message } as any });
@@ -22,5 +22,101 @@ describe("classifyInstantError", () => {
     }
     const u = new StoreUniqueError("x");
     expect(classifyInstantError(u)).toBe(u);
+  });
+});
+
+describe("InstantStore.subscribePending re-delivery (v1 logic)", () => {
+  type Cb = (payload: any) => void;
+  function fakeDb() {
+    const subs: { cb: Cb; closed: boolean }[] = [];
+    return {
+      subs,
+      config: { schema: { links: { l: { forward: { on: "pedidos", has: "one", label: "grupo" } } } } },
+      subscribeQuery(_q: unknown, cb: Cb) {
+        const s = { cb, closed: false };
+        subs.push(s);
+        return { close: () => void (s.closed = true) };
+      },
+    };
+  }
+  function fakeTimers() {
+    const t = { now: 0, pending: [] as { at: number; fn: () => void; id: number }[], seq: 0 };
+    return {
+      t,
+      set: (fn: () => void, ms: number) => {
+        const id = ++t.seq;
+        t.pending.push({ at: t.now + ms, fn, id });
+        return id;
+      },
+      clear: (h: unknown) => void (t.pending = t.pending.filter((p) => p.id !== h)),
+      advance(ms: number) {
+        t.now += ms;
+        const due = t.pending.filter((p) => p.at <= t.now);
+        t.pending = t.pending.filter((p) => p.at > t.now);
+        for (const p of due) p.fn();
+      },
+    };
+  }
+  const row = (id: string) => ({ id, status: "pending", createdAt: 1, attempts: 0, grupo: "g" });
+
+  test("an error reopens after the backoff; the stale subscription cannot deliver; backoff resets on delivery", () => {
+    const db = fakeDb();
+    const timers = fakeTimers();
+    const logs: { ev: string; f: Record<string, unknown> }[] = [];
+    const store = new InstantStore(db as any, {
+      entities: ["pedidos"],
+      uniqueAttrs: {},
+      timers,
+      log: (ev, f) => logs.push({ ev, f }),
+    });
+    const seen: string[][] = [];
+    const off = store.subscribePending("pedidos", (rows) => seen.push(rows.map((r) => r.id)));
+    expect(db.subs.length).toBe(1);
+    db.subs[0]!.cb({ type: "error", error: new TypeError("socket down") });
+    expect(db.subs[0]!.closed).toBe(true);
+    expect(logs[0]).toEqual({ ev: "ic.store.subscription_error", f: { entity: "pedidos", errorClass: "TypeError" } });
+    timers.advance(999);
+    expect(db.subs.length).toBe(1);
+    timers.advance(1);
+    expect(db.subs.length).toBe(2);
+    // stale subscription delivering after the reopen is ignored
+    db.subs[0]!.cb({ type: "ok", data: { pedidos: [row("stale")] } });
+    db.subs[1]!.cb({ type: "ok", data: { pedidos: [row("a")] } });
+    expect(seen).toEqual([["a"]]);
+    // second error after a good delivery: backoff back to 1 s
+    db.subs[1]!.cb({ type: "error", error: new Error("x") });
+    timers.advance(1000);
+    expect(db.subs.length).toBe(3);
+    // more errors without a delivery in between: 2 s, then 5 s
+    db.subs[2]!.cb({ type: "error", error: new Error("x") });
+    timers.advance(1999);
+    expect(db.subs.length).toBe(3);
+    timers.advance(1);
+    expect(db.subs.length).toBe(4);
+    db.subs[3]!.cb({ type: "error", error: new Error("x") });
+    timers.advance(4999);
+    expect(db.subs.length).toBe(4);
+    timers.advance(1);
+    expect(db.subs.length).toBe(5);
+    off();
+    expect(db.subs[4]!.closed).toBe(true);
+    db.subs[4]!.cb({ type: "ok", data: { pedidos: [row("late")] } });
+    expect(seen).toEqual([["a"]]);
+  });
+
+  test("unsubscribing during the backoff cancels the reopen; a throwing handler is logged, not fatal", () => {
+    const db = fakeDb();
+    const timers = fakeTimers();
+    const logs: string[] = [];
+    const store = new InstantStore(db as any, { entities: ["pedidos"], uniqueAttrs: {}, timers, log: (ev) => logs.push(ev) });
+    const off = store.subscribePending("pedidos", () => {
+      throw new Error("handler");
+    });
+    db.subs[0]!.cb({ type: "ok", data: { pedidos: [row("a")] } });
+    expect(logs).toContain("ic.store.subscription_handler_error");
+    db.subs[0]!.cb({ type: "error", error: new Error("x") });
+    off();
+    timers.advance(60_000);
+    expect(db.subs.length).toBe(1);
   });
 });
