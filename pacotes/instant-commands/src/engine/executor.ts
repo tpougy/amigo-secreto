@@ -135,6 +135,8 @@ class Execution {
   private history!: StepHistory;
   /** Set once this execution has an outcome; later steps and phase writes are dropped. */
   private halted: Outcome | null = null;
+  /** Set when the terminal write starts: no more phase writes from this execution. */
+  private finishing = false;
   private pendingPhase: string | undefined;
   private timer: unknown;
   private phaseWrite: Promise<void> = Promise.resolve();
@@ -270,12 +272,14 @@ class Execution {
   private async runStep(base: string, fn: StepFn, args: unknown[]): Promise<unknown> {
     if (this.halted) throw new Halt();
     const name = this.history.resolveName(base);
-    const cached = this.history.cached(name);
-    if (cached) {
+    // Replay check: the step that produced the terminal halts whether or not it has a
+    // step row (failed terminals record only `$end`).
+    if (this.replayOnly) {
       const endStep = (this.replayEnd?.output as { step?: string } | null | undefined)?.step;
-      if (this.replayOnly && endStep === name) throw this.halt(outcomeOf(this.replayEnd!.outcome!));
-      return cached.output;
+      if (endStep === name) throw this.halt(outcomeOf(this.replayEnd!.outcome!));
     }
+    const cached = this.history.cached(name);
+    if (cached) return cached.output;
     if (this.replayOnly) {
       this.nondeterministicStep = name;
       throw this.halt({ kind: "gone" });
@@ -419,8 +423,11 @@ class Execution {
    * Task 5 extends this (error text code, unique release, onFailure chunks).
    */
   private async terminal(t: TerminalOutcome, name: string | null, business: unknown[]): Promise<Outcome> {
-    await this.phaseWrite;
+    // Stop the phase buffer before awaiting an in-flight phase write, so a timer
+    // firing during that await cannot chain a write that lands after the terminal.
+    this.finishing = true;
     this.discardPhase();
+    await this.phaseWrite;
     const now = this.o.now();
     const end = this.stepRow(END, name ? { step: name } : null, { outcome: t });
     const tx: EngineOp[] = business.map((chunk): EngineOp => ({ op: "business", chunk }));
@@ -452,7 +459,7 @@ class Execution {
   // ---- phase buffer ------------------------------------------------------
 
   private progress(phase: string): void {
-    if (this.halted || this.replayOnly) return;
+    if (this.halted || this.finishing || this.replayOnly) return;
     this.pendingPhase = phase;
     if (this.timer === undefined) this.timer = this.timers.set(() => this.flushPhase(), PHASE_BUFFER_MS);
   }
@@ -473,7 +480,7 @@ class Execution {
 
   private flushPhase(): void {
     this.timer = undefined;
-    if (this.halted) return;
+    if (this.halted || this.finishing) return;
     const phase = this.takePhase();
     if (phase === undefined) return;
     const op: EngineOp = { op: "updateCommand", entity: this.entity, id: this.row.id, data: { phase } };

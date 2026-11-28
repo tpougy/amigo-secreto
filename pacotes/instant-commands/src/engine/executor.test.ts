@@ -477,3 +477,113 @@ describe("execute: determinism check (devReplayTwice)", () => {
     expect(logs.some((l) => l.f.errorClass === "NonDeterminismError")).toBe(true);
   });
 });
+
+describe("review fixes", () => {
+  test("devReplayTwice: s.fail inside a step is not flagged as non-determinism", async () => {
+    const { run, logs } = setup();
+    const { def } = makeDef({ carregar: (s) => s.fail("GRUPO_INEXISTENTE") });
+    expect(await run(def, { devReplayTwice: true })).toEqual({ kind: "failed", code: "GRUPO_INEXISTENTE" });
+    expect(logs.some((l) => l.ev === "ic.nondeterminism")).toBe(false);
+  });
+
+  test("devReplayTwice: definition error (501 ops) inside a step is not flagged as non-determinism", async () => {
+    const { run, logs } = setup();
+    const { def } = makeDef({ gravar: (s) => s.done(Array.from({ length: 501 }, () => CHUNK), null) });
+    expect(await run(def, { devReplayTwice: true })).toEqual({ kind: "failed", code: "UNEXPECTED" });
+    expect(logs.some((l) => l.ev === "ic.nondeterminism")).toBe(false);
+  });
+
+  test("a slow solo phase write never lets a newer phase land after the terminal", async () => {
+    const { store, run, cmd } = setup();
+    const pending = new Map<number, () => void>();
+    let seq = 0;
+    const timers = {
+      set: (fn: () => void) => (pending.set(++seq, fn), seq),
+      clear: (h: unknown) => void pending.delete(h as number),
+    };
+    const fireAll = () => {
+      const fns = [...pending.values()];
+      pending.clear();
+      fns.forEach((f) => f());
+    };
+    let releasePhase!: () => void;
+    const phaseGate = new Promise<void>((r) => (releasePhase = r));
+    const writes: EngineOp[][] = [];
+    const orig = store.transact.bind(store);
+    store.transact = async (ops) => {
+      const phaseOnly = ops.length === 1 && ops[0]!.op === "updateCommand" && Object.keys(ops[0]!.data).join() === "phase";
+      if (phaseOnly && (ops[0] as any).data.phase === "p1") await phaseGate; // slower than 300 ms
+      writes.push(ops);
+      return orig(ops);
+    };
+    let releaseStep!: () => void;
+    const stepGate = new Promise<void>((r) => (releaseStep = r));
+    const def: HandlerDef = {
+      ...makeDef().def,
+      async run(ctx) {
+        ctx.progress("p1");
+        await ctx.step("lento", async () => (await stepGate, 1));
+        ctx.progress("p2");
+        return ctx.step("fim", (s: StepCtx) => s.done([], null));
+      },
+    };
+    const p = run(def, { timers });
+    await Bun.sleep(0);
+    fireAll(); // p1 solo write starts and hangs
+    releaseStep();
+    await Bun.sleep(0); // p2 buffered (timer set), terminal waits for the p1 write
+    fireAll(); // p2 timer fires while the terminal is waiting
+    releasePhase();
+    expect((await p).kind).toBe("done");
+    await Bun.sleep(0);
+    expect(cmd()?.status).toBe("done");
+    expect(cmd()?.phase).toBeNull();
+    expect(writes.some((w) => w.some((o) => o.op === "updateCommand" && o.data.phase === "p2"))).toBe(false);
+  });
+
+  test("a fail terminal racing a stored done re-projects done", async () => {
+    const { store, run, cmd } = setup();
+    const { def } = makeDef({
+      carregar: (s) => {
+        store.steps.set(stepId(RK, "$end"), {
+          id: stepId(RK, "$end"),
+          runKey: RK,
+          owner: `${ENTITY}:c1`,
+          name: "$end",
+          output: { step: "gravar" },
+          createdAt: 77,
+          outcome: { status: "done", result: { pares: 9 } },
+        });
+        return s.fail("GRUPO_INEXISTENTE");
+      },
+    });
+    expect(await run(def)).toEqual({ kind: "done", result: { pares: 9 } });
+    expect(cmd()?.status).toBe("done");
+    expect((cmd() as any).errorCode).toBeUndefined();
+    expect((cmd() as any).finishedAt).toBe(77);
+  });
+
+  test("getStep failing transiently after a lost response: retry with no further writes; the applied terminal stands", async () => {
+    const { store, run, cmd } = setup();
+    const { def } = makeDef();
+    store.inject({ kind: "loseResponse", when: (ops) => ops.some((o) => o.op === "business") });
+    const writes: EngineOp[][] = [];
+    const orig = store.transact.bind(store);
+    store.transact = async (ops) => {
+      writes.push(ops);
+      try {
+        return await orig(ops);
+      } catch (e) {
+        if (ops.some((o) => o.op === "business")) store.inject({ kind: "transient", times: 1, on: "read" });
+        throw e;
+      }
+    };
+    expect(await run(def)).toMatchObject({ kind: "retry", code: "UNEXPECTED" });
+    expect(writes.at(-1)!.some((o) => o.op === "business")).toBe(true);
+    expect(store.businessLog).toEqual([CHUNK]);
+    expect(cmd()?.status).toBe("done");
+    // The terminal was applied: a later pick-up sees a terminal row and writes nothing.
+    expect(await run(def)).toEqual({ kind: "gone" });
+    expect(store.businessLog).toEqual([CHUNK]);
+  });
+});
