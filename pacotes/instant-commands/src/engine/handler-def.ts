@@ -1,0 +1,66 @@
+// Internal handler shape: produced by the admin layer (Task 11), consumed by the executor.
+import type { RetryPolicy } from "./retry";
+import type { CommandRow } from "./store";
+
+/** Brand marking the value returned by `s.commit(...)` / `s.done(...)`. */
+export const COMMIT: unique symbol = Symbol("instant-commands.commit");
+
+export type StepFn = (s: StepCtx, ...args: any[]) => unknown | Promise<unknown>;
+export type CommitResult = { [COMMIT]: "commit" | "done"; ops: unknown[]; output: unknown };
+
+export type HandlerDef = {
+  command: {
+    name: string;
+    entity: string;
+    errors: Record<string, string>;
+    uniqueAttr?: string;
+    deadlineMs?: number;
+    maxQueueAgeMs?: number | null;
+  };
+  retry: RetryPolicy;
+  queueBy?: string;
+  steps: Record<string, StepFn>;
+  run: (ctx: RunCtx, args: Record<string, unknown>) => Promise<unknown>;
+  onFailure?: (f: FailureInfo) => unknown[] | Promise<unknown[]>;
+  afterFailure?: (f: FailureInfo) => void | Promise<void>;
+};
+
+export type StepCtx = {
+  db: unknown;
+  command: CommandRow;
+  done(ops: unknown[], result: unknown): CommitResult;
+  commit(ops: unknown[], output: unknown): CommitResult;
+  fail(code: string): never;
+  progress(phase: string): void;
+};
+
+export type RunCtx = StepCtx & {
+  steps: Record<string, (...a: any[]) => Promise<any>>;
+  step(name: string, fn: StepFn, ...args: any[]): Promise<any>;
+  sleep(d: string | number): Promise<void>;
+  schedule: {
+    after(
+      when: string | number | Date,
+      cmd: { entity: string; name: string },
+      args: Record<string, unknown>,
+      o: { key: string },
+    ): unknown;
+    cancel(cmd: { entity: string }, o: { key: string }): unknown;
+  };
+};
+
+export type FailureInfo = { command: CommandRow; code: string; db: unknown };
+
+export type CronDef = {
+  name: string;
+  schedule: string;
+  timezone?: string;
+  runOnStart?: boolean;
+  retry: RetryPolicy;
+  steps: Record<string, StepFn>;
+  run: (ctx: Omit<RunCtx, "command" | "done" | "fail">) => Promise<unknown>;
+};
+
+export function isCommitResult(x: unknown): x is CommitResult {
+  return typeof x === "object" && x !== null && COMMIT in x;
+}
