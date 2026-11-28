@@ -1,10 +1,10 @@
 // Store contract against the real server (v2 test app). Only this suite uses the
 // `pedidos` and engine entities in that app, so leftovers of a crashed run are purged first;
 // each test then deletes only what its own harness created.
-import { beforeAll } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
 import { InstantStore, scheduleId } from "../../../src/engine/instant-store";
-import type { CommandRow } from "../../../src/engine/store";
+import { StoreUniqueError, type CommandRow } from "../../../src/engine/store";
 import { describeStoreContract } from "../../../src/engine/store-contract";
 import { adminIC2, novoPrefixo } from "../helpers";
 
@@ -95,3 +95,30 @@ describeStoreContract(
   },
   15_000,
 );
+
+// R10, InstantStore only: instantdb-rust refuses one of two concurrent inserts of the same
+// new triple with a bogus record-not-unique; the store must resend, never surface Unique.
+describe("InstantStore: concurrent writes of the same new value (R10)", () => {
+  test("two concurrent updateCommand writes of the same value to a missing attribute both succeed", async () => {
+    const store = new InstantStore(db, { entities: ["pedidos"], uniqueAttrs: { pedidos: "chave" } });
+    const ids: string[] = [];
+    try {
+      for (let i = 0; i < 20; i++) {
+        const x = newId();
+        ids.push(x);
+        await db.transact(db.tx.pedidos[x].create({ status: "pending", createdAt: Date.now(), attempts: 0 }));
+        const v = Date.now() + i;
+        const write = () =>
+          store.transact([{ op: "updateCommand", entity: "pedidos", id: x, data: { status: "running", deadlineAt: v, finishedAt: v } }]);
+        const res = await Promise.allSettled([write(), write()]);
+        for (const r of res) {
+          if (r.status === "rejected") expect(r.reason).not.toBeInstanceOf(StoreUniqueError);
+        }
+        expect(res.every((r) => r.status === "fulfilled")).toBe(true);
+        expect((await store.loadCommand("pedidos", x))!.deadlineAt).toBe(v);
+      }
+    } finally {
+      await db.transact(ids.map((x) => db.tx.pedidos[x].delete()));
+    }
+  }, 60_000);
+});

@@ -47,7 +47,24 @@ export function scheduleId(name: string): string {
   return uuidv5(`icSchedules:${name}`);
 }
 
-type ApiErrorLike = { status?: unknown; body?: { type?: unknown; message?: unknown } };
+type ApiErrorLike = { status?: unknown; body?: { type?: unknown; message?: unknown; hint?: unknown } };
+
+/**
+ * instantdb-rust answers `record-not-unique` with `hint: {"record-type": "triples"}` (no
+ * attribute) when two concurrent transactions insert the same new (entity, attr, value)
+ * triple. That is not a unique violation (a genuine one has `record-type: "triple"` plus
+ * `label`/`attr-id`), and the refusal applied nothing, so the transaction can be resent (R10).
+ */
+export function isTripleConflict(e: unknown): boolean {
+  if (typeof e !== "object" || e === null || !("body" in e)) return false;
+  const body = (e as ApiErrorLike).body;
+  if (body?.type !== "record-not-unique") return false;
+  const hint = (typeof body.hint === "object" && body.hint !== null ? body.hint : {}) as Record<string, unknown>;
+  return hint["record-type"] === "triples" && hint.label == null && hint["attr-id"] == null;
+}
+
+/** Resends of a transaction refused by a triple conflict before it counts as transient. */
+export const TRIPLE_CONFLICT_RESENDS = 3;
 
 /** Maps an admin SDK failure to the Store* classes. Never copies the server message (it may carry data). */
 export function classifyInstantError(e: unknown): Error {
@@ -71,6 +88,7 @@ export function classifyInstantError(e: unknown): Error {
     if (type === "validation-failed" && message.includes("Updating entities that don't exist")) {
       return new StoreMissingError("Updating entities that don't exist", { cause: e });
     }
+    if (isTripleConflict(e)) return new StoreTransientError("transient: triple conflict", { cause: e });
     if (type === "record-not-unique") return new StoreUniqueError("record-not-unique", { cause: e });
     if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) {
       return new StoreRejectedError(`rejected: ${status} ${typeof type === "string" ? type : "unknown"}`, { cause: e });
@@ -115,6 +133,8 @@ export class InstantStore implements Store {
   private readonly log: (ev: string, f: Record<string, unknown>) => void;
   private readonly timers: Timers;
   private readonly backoffMs: number[];
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly random: () => number;
   private readonly links = new Map<string, LinkInfo[]>();
 
   constructor(
@@ -126,6 +146,9 @@ export class InstantStore implements Store {
       /** Timers for the subscription backoff (tests). */
       timers?: Timers;
       backoffMs?: number[];
+      /** Jitter wait between triple-conflict resends (tests). */
+      sleep?: (ms: number) => Promise<void>;
+      random?: () => number;
     },
   ) {
     this.db = db;
@@ -134,6 +157,8 @@ export class InstantStore implements Store {
     this.log = o.log ?? (() => {});
     this.timers = o.timers ?? realTimers;
     this.backoffMs = o.backoffMs?.length ? o.backoffMs : SUBSCRIBE_BACKOFF_MS;
+    this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.random = o.random ?? Math.random;
   }
 
   now(): number {
@@ -165,11 +190,24 @@ export class InstantStore implements Store {
     await this.run(() => this.db.transact(chunks as any));
   }
 
+  /**
+   * Runs one server call, resending it (same chunks, 20-100 ms jitter) while the server
+   * reports a triple conflict. Safe for exactly-once: the refusal applied nothing, and a
+   * guard key that is really taken is refused again as a genuine unique violation.
+   * Still conflicting after the resends: StoreTransientError (never StoreUniqueError).
+   */
   private async run<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn();
-    } catch (e) {
-      throw classifyInstantError(e);
+    for (let resends = 0; ; resends++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (isTripleConflict(e) && resends < TRIPLE_CONFLICT_RESENDS) {
+          this.log("ic.store.triple_conflict_resend", { attempt: resends + 1 });
+          await this.sleep(20 + Math.floor(this.random() * 81));
+          continue;
+        }
+        throw classifyInstantError(e);
+      }
     }
   }
 

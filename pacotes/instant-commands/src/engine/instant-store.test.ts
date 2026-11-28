@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { InstantAPIError } from "@instantdb/admin";
-import { classifyInstantError, InstantStore } from "./instant-store";
+import { classifyInstantError, InstantStore, isTripleConflict } from "./instant-store";
 import { StoreExistsError, StoreMissingError, StoreRejectedError, StoreTransientError, StoreUniqueError } from "./store";
 
 const api = (status: number, type: string, message = "") => new InstantAPIError({ status, body: { type, message } as any });
@@ -118,5 +118,79 @@ describe("InstantStore.subscribePending re-delivery (v1 logic)", () => {
     off();
     timers.advance(60_000);
     expect(db.subs.length).toBe(1);
+  });
+});
+
+describe("R10: triple conflict vs genuine unique violation", () => {
+  const triples = () =>
+    new InstantAPIError({ status: 400, body: { type: "record-not-unique", message: "Record not unique", hint: { "record-type": "triples" } } as any });
+  const genuine = () =>
+    new InstantAPIError({
+      status: 400,
+      body: {
+        type: "record-not-unique",
+        message: "`key` is a unique attribute on `icSteps` and an entity already exists with `icSteps.key` = \"x\"",
+        hint: { "record-type": "triple", "attr-id": "a1", etype: "icSteps", label: "key", value: "x" },
+      } as any,
+    });
+
+  test("classify: genuine is StoreUniqueError; triple conflict is transient, never Unique", () => {
+    expect(isTripleConflict(triples())).toBe(true);
+    expect(isTripleConflict(genuine())).toBe(false);
+    expect(classifyInstantError(genuine())).toBeInstanceOf(StoreUniqueError);
+    const t = classifyInstantError(triples());
+    expect(t).toBeInstanceOf(StoreTransientError);
+    expect(t).not.toBeInstanceOf(StoreUniqueError);
+  });
+
+  function storeWith(results: (Error | null)[]) {
+    const sent: unknown[] = [];
+    const waits: number[] = [];
+    const logs: string[] = [];
+    const db = {
+      config: { schema: { links: {} } },
+      tx: new Proxy({}, { get: (_t, e) => new Proxy({}, { get: (_u, id) => ({ create: (d: unknown) => ({ e, id, d }) }) }) }),
+      transact: async (chunks: unknown) => {
+        sent.push(chunks);
+        const r = results.shift();
+        if (r) throw r;
+      },
+    };
+    const store = new InstantStore(db as any, {
+      entities: [],
+      uniqueAttrs: {},
+      sleep: async (ms) => void waits.push(ms),
+      random: () => 0.5,
+      log: (ev) => logs.push(ev),
+    });
+    return { store, sent, waits, logs };
+  }
+  const op = { op: "createCronRun" as const, row: { id: "r", key: "r", name: "c", scheduledFor: 1, status: "pending" as const, availableAt: 1, attempts: 0, errorCode: null, createdAt: 1, finishedAt: null } };
+
+  test("a triple conflict resends the same transaction and succeeds", async () => {
+    const { store, sent, waits, logs } = storeWith([triples(), triples(), null]);
+    await store.transact([op]);
+    expect(sent.length).toBe(3);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]).toEqual(sent[0]);
+    expect(waits).toEqual([60, 60]);
+    for (const w of waits) expect(w >= 20 && w <= 100).toBe(true);
+    expect(logs.filter((l) => l === "ic.store.triple_conflict_resend").length).toBe(2);
+  });
+
+  test("still conflicting after 3 resends: StoreTransientError", async () => {
+    const { store, sent } = storeWith([triples(), triples(), triples(), triples(), null]);
+    const e = await store.transact([op]).catch((x) => x);
+    expect(e).toBeInstanceOf(StoreTransientError);
+    expect(sent.length).toBe(4);
+  });
+
+  test("a genuine violation (also after a resend) is StoreUniqueError, not resent again", async () => {
+    const a = storeWith([genuine()]);
+    expect(await a.store.transact([op]).catch((x) => x)).toBeInstanceOf(StoreUniqueError);
+    expect(a.sent.length).toBe(1);
+    const b = storeWith([triples(), genuine()]);
+    expect(await b.store.transact([op]).catch((x) => x)).toBeInstanceOf(StoreUniqueError);
+    expect(b.sent.length).toBe(2);
   });
 });
