@@ -6,7 +6,8 @@
 // deterministic step id makes each write apply exactly once.
 import { COMMIT, isCommitResult, type CommitResult, type HandlerDef, type RunCtx, type StepCtx, type StepFn } from "./handler-def";
 import { StepHistory } from "./history";
-import { runKeyFor, stepId } from "./ids";
+import { runKeyFor, scheduledId, stepId } from "./ids";
+import { backoffMs, parseDuration } from "./retry";
 import {
   StoreExistsError,
   StoreMissingError,
@@ -47,13 +48,16 @@ export const MAX_COMMIT_OPS = 500;
 export const PHASE_BUFFER_MS = 300;
 /** Engine-level code for anything that is not a declared handler error. */
 export const UNEXPECTED = "UNEXPECTED";
+/** Engine-level code for a command past its deadline or too old to start. */
+export const EXPIRED = "EXPIRED";
+/** `maxQueueAgeMs` when the declaration leaves it undefined. */
+export const DEFAULT_MAX_QUEUE_AGE_MS = 3_600_000;
 const END = "$end";
 
 export class CommitTooLargeError extends Error {}
 export class NonJsonOutputError extends Error {}
 export class NonDeterminismError extends Error {}
 export class CommitOutsideStepError extends Error {}
-export class NotImplementedYetError extends Error {}
 
 /** Thrown by `s.fail(code)`; not an Error so generic `catch (e: Error)` code is less likely to swallow it. */
 class FailSignal {
@@ -65,6 +69,13 @@ class Halt {}
 type TerminalOutcome = NonNullable<StepRow["outcome"]>;
 
 const TERMINAL_STATUS = new Set(["done", "failed", "cancelled"]);
+/** Ops built by `ctx.schedule.*`: passed to the store as engine ops, not as business chunks. */
+const engineOps = new WeakSet<object>();
+function txOp(chunk: unknown): EngineOp {
+  return typeof chunk === "object" && chunk !== null && engineOps.has(chunk)
+    ? (chunk as EngineOp)
+    : { op: "business", chunk };
+}
 const defaultTimers: Timers = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -74,7 +85,8 @@ export async function execute(o: ExecuteOptions): Promise<Outcome> {
   const ex = new Execution(o);
   try {
     const out = await ex.start();
-    if (o.devReplayTwice && isTerminal(out)) await ex.replayCheck();
+    // A terminal decided before `run` (cancelled/expired at start) has nothing to replay.
+    if (o.devReplayTwice && isTerminal(out) && !ex.endedBeforeRun) await ex.replayCheck();
     return out;
   } finally {
     ex.dispose();
@@ -116,16 +128,6 @@ function outcomeOf(t: TerminalOutcome): Outcome {
   return { kind: "cancelled" };
 }
 
-/** The row fields that mirror a terminal outcome (the `$end` row is the source of truth). */
-function projection(t: TerminalOutcome, finishedAt: number): Record<string, unknown> {
-  const data: Record<string, unknown> = { status: t.status };
-  if (t.status === "done") data.result = t.result ?? null;
-  if (t.status === "failed") data.errorCode = t.errorCode ?? UNEXPECTED;
-  data.finishedAt = finishedAt;
-  data.phase = null;
-  return data;
-}
-
 type Recovery = { applied: StepRow; via: "exists" | "transient" } | { outcome: Outcome };
 
 class Execution {
@@ -145,6 +147,10 @@ class Execution {
   private replayOnly = false;
   private replayEnd: StepRow | undefined;
   private nondeterministicStep: string | undefined;
+  /** Set when the first uncached step of this execution passed the between-steps gate. */
+  private stepsStarted = false;
+  /** The terminal was decided at start, before `run` was called. */
+  endedBeforeRun = false;
 
   constructor(private readonly o: ExecuteOptions) {
     this.entity = o.def.command.entity;
@@ -179,11 +185,17 @@ class Execution {
       this.runKey = runKeyFor(this.entity, row.id, row.createdAt);
       steps = await store.listSteps(this.runKey);
     } catch (e) {
-      return this.stepError(e, null);
+      return this.startError(e, false);
     }
     this.history = new StepHistory(steps);
     const end = this.history.end();
     if (end) return this.reproject(end);
+
+    const early = this.beforeRun(row);
+    if (early) {
+      this.endedBeforeRun = true;
+      return early;
+    }
 
     const data: Record<string, unknown> = { status: "running" };
     if (this.o.version !== undefined) data.version = this.o.version;
@@ -192,10 +204,42 @@ class Execution {
       await store.transact([{ op: "updateCommand", entity: this.entity, id: row.id, data }]);
     } catch (e) {
       if (e instanceof StoreMissingError) return this.gone("missing");
-      return this.stepError(e, null);
+      return this.startError(e, true);
     }
     this.row = { ...row, ...data } as CommandRow;
     return this.runHandler();
+  }
+
+  /** Cancellation, deadline and queue age, checked before `run` is called. */
+  private beforeRun(row: CommandRow): Promise<Outcome> | null {
+    const now = this.o.now();
+    if (row.cancelRequested === true) return this.cancel(null);
+    if (row.deadlineAt != null && now >= row.deadlineAt) return this.expire(null, "deadline");
+    const maxAge =
+      this.o.def.command.maxQueueAgeMs === undefined ? DEFAULT_MAX_QUEUE_AGE_MS : this.o.def.command.maxQueueAgeMs;
+    // Queue age only before the first start: a running row is in a retry, sleep or replay.
+    if (row.status !== "running" && maxAge != null && now - (row.runAt ?? row.createdAt) > maxAge) {
+      return this.expire(null, "queue_age");
+    }
+    return null;
+  }
+
+  /**
+   * Error on the initial read or on the `running` write: retry with backoff without
+   * counting an attempt (no step ran). A non-transient refusal of the `running` write
+   * counts like a step error, so it cannot loop forever.
+   */
+  private async startError(e: unknown, rowKnown: boolean): Promise<Outcome> {
+    if (rowKnown && !(e instanceof StoreTransientError)) return this.stepError(e, null);
+    this.log("ic.start_error", { errorClass: className(e) });
+    const attempts = (this.row ?? this.o.row).attempts;
+    const at = this.o.now() + backoffMs(this.o.def.retry, attempts + 1);
+    // The availableAt write needs the row; when the read itself failed, only `at` is returned.
+    if (rowKnown) {
+      const out = await this.writeRetry({ availableAt: at, errorCode: UNEXPECTED });
+      if (out) return out;
+    }
+    return { kind: "retry", at, code: UNEXPECTED };
   }
 
   /** Rewrites the stored terminal outcome onto the row and returns it, running nothing. */
@@ -203,7 +247,7 @@ class Execution {
     const t = end.outcome!;
     try {
       await this.o.store.transact([
-        { op: "updateCommand", entity: this.entity, id: this.row.id, data: projection(t, end.createdAt) },
+        { op: "updateCommand", entity: this.entity, id: this.row.id, data: this.projection(t, end.createdAt) },
       ]);
     } catch (e) {
       if (e instanceof StoreMissingError) return this.gone("missing");
@@ -252,15 +296,35 @@ class Execution {
     for (const [name, fn] of Object.entries(this.o.def.steps)) {
       steps[name] = (...args: any[]) => this.runStep(name, fn, args);
     }
-    const notYet = (): never => {
-      throw new NotImplementedYetError();
-    };
     return {
       ...this.stepCtx(),
       steps,
       step: (name: string, fn: StepFn, ...args: any[]) => this.runStep(name, fn, args),
-      sleep: async () => notYet(),
-      schedule: { after: notYet, cancel: notYet },
+      sleep: (d) => this.sleep(d),
+      schedule: {
+        after: (when, cmd, args, o) => {
+          const now = this.o.now();
+          const runAt = when instanceof Date ? when.getTime() : now + parseDuration(when);
+          const op: EngineOp = {
+            op: "createCommand",
+            entity: cmd.entity,
+            id: scheduledId(this.runKey, o.key),
+            data: { ...args, status: "scheduled", runAt, createdAt: now, attempts: 0 },
+          };
+          engineOps.add(op);
+          return op;
+        },
+        cancel: (cmd, o) => {
+          const op: EngineOp = {
+            op: "updateCommand",
+            entity: cmd.entity,
+            id: scheduledId(this.runKey, o.key),
+            data: { cancelRequested: true },
+          };
+          engineOps.add(op);
+          return op;
+        },
+      },
     };
   }
 
@@ -284,6 +348,9 @@ class Execution {
       this.nondeterministicStep = name;
       throw this.halt({ kind: "gone" });
     }
+    const stop = await this.gate(name);
+    if (stop) throw this.halt(stop);
+    if (this.halted) throw new Halt();
 
     let ret: unknown;
     try {
@@ -291,7 +358,7 @@ class Execution {
     } catch (e) {
       if (e instanceof Halt) throw e;
       if (e instanceof FailSignal) throw this.halt(await this.failWithCode(e.code, name));
-      throw this.halt(this.stepError(e, name));
+      throw this.halt(await this.stepError(e, name));
     }
     // A parallel branch reached an outcome while this step ran: drop its write.
     if (this.halted) throw new Halt();
@@ -300,6 +367,70 @@ class Execution {
       return this.commit(name, ret.ops, ret.output);
     }
     return this.plain(name, ret);
+  }
+
+  /**
+   * Between steps: deadline (local clock) and cancellation (re-reads the row). The
+   * first uncached step of an execution skips the read: `start` just checked it.
+   */
+  private async gate(name: string): Promise<Outcome | null> {
+    const first = !this.stepsStarted;
+    this.stepsStarted = true;
+    if (this.row.deadlineAt != null && this.o.now() >= this.row.deadlineAt) return this.expire(name, "deadline");
+    if (first) return null;
+    let c: CommandRow | null;
+    try {
+      c = await this.o.store.loadCommand(this.entity, this.row.id);
+    } catch (e) {
+      return this.stepError(e, name);
+    }
+    if (!c) return this.gone("missing");
+    if (c.cancelRequested === true) return this.cancel(name);
+    return null;
+  }
+
+  /** Durable sleep: a step row holding `until` plus `availableAt`, in one transact. */
+  private async sleep(d: string | number): Promise<void> {
+    if (this.halted) throw new Halt();
+    const name = this.history.resolveName("sleep");
+    const cached = this.history.cached(name);
+    if (cached) {
+      if (this.replayOnly) return;
+      const until = (cached.output as { until: number }).until;
+      if (this.o.now() >= until) return;
+      throw this.halt({ kind: "sleep", until });
+    }
+    if (this.replayOnly) {
+      this.nondeterministicStep = name;
+      throw this.halt({ kind: "gone" });
+    }
+    const stop = await this.gate(name);
+    if (stop) throw this.halt(stop);
+    if (this.halted) throw new Halt();
+    let ms: number;
+    try {
+      ms = parseDuration(d);
+    } catch (e) {
+      throw this.halt(await this.stepError(e, name));
+    }
+    let until = this.o.now() + ms;
+    await this.phaseWrite;
+    const data: Record<string, unknown> = { availableAt: until };
+    const phase = this.takePhase();
+    if (phase !== undefined) data.phase = phase;
+    const row = this.stepRow(name, { until });
+    try {
+      await this.o.store.transact([
+        { op: "createStep", row },
+        { op: "updateCommand", entity: this.entity, id: this.row.id, data },
+      ]);
+    } catch (e) {
+      const r = await this.recover(e, row.id, name);
+      if ("outcome" in r) throw this.halt(r.outcome);
+      until = (r.applied.output as { until: number }).until;
+      if (this.o.now() >= until) return;
+    }
+    throw this.halt({ kind: "sleep", until });
   }
 
   // ---- step writes -------------------------------------------------------
@@ -324,18 +455,18 @@ class Execution {
         const s = await store.getStep(id);
         if (s) return { applied: s, via: err instanceof StoreExistsError ? "exists" : "transient" };
         // Exists but no step row: a business `create` collided; that is a step error.
-        return { outcome: this.stepError(err, name) };
+        return { outcome: await this.stepError(err, name) };
       }
       if (err instanceof StoreMissingError) {
         const c = await store.loadCommand(this.entity, this.row.id);
         if (!c) return { outcome: this.gone("missing") };
         // A business update without upsert hit a missing entity.
-        return { outcome: this.stepError(err, name) };
+        return { outcome: await this.stepError(err, name) };
       }
     } catch (readErr) {
-      return { outcome: this.stepError(readErr, name) };
+      return { outcome: await this.stepError(readErr, name) };
     }
-    return { outcome: this.stepError(err, name) };
+    return { outcome: await this.stepError(err, name) };
   }
 
   /** Memoizes a step that does not write: "at least once", like OpenWorkflow. */
@@ -344,7 +475,7 @@ class Execution {
     try {
       output = toJsonOutput(value);
     } catch (e) {
-      throw this.halt(this.stepError(e, name));
+      throw this.halt(await this.stepError(e, name));
     }
     const row = this.stepRow(name, output);
     try {
@@ -366,7 +497,7 @@ class Execution {
     try {
       output = toJsonOutput(value);
     } catch (e) {
-      throw this.halt(this.stepError(e, name));
+      throw this.halt(await this.stepError(e, name));
     }
     await this.phaseWrite;
     const guard: Record<string, unknown> = { attempts: this.row.attempts };
@@ -374,7 +505,7 @@ class Execution {
     if (phase !== undefined) guard.phase = phase;
     const row = this.stepRow(name, output);
     const tx: EngineOp[] = [
-      ...ops.map((chunk): EngineOp => ({ op: "business", chunk })),
+      ...ops.map(txOp),
       { op: "createStep", row },
       { op: "updateCommand", entity: this.entity, id: this.row.id, data: guard },
     ];
@@ -396,7 +527,7 @@ class Execution {
     try {
       result = toJsonOutput(value);
     } catch (e) {
-      return this.stepError(e, name);
+      return await this.stepError(e, name);
     }
     return this.terminal({ status: "done", result }, name, ops);
   }
@@ -416,13 +547,58 @@ class Execution {
     return this.terminal({ status: "failed", errorCode: UNEXPECTED }, name, []);
   }
 
+  private expire(name: string | null, reason: "deadline" | "queue_age"): Promise<Outcome> {
+    this.log("ic.expired", { step: name, reason });
+    return this.terminal({ status: "failed", errorCode: EXPIRED }, name, []);
+  }
+
+  private cancel(name: string | null): Promise<Outcome> {
+    this.log("ic.cancel_requested", { step: name });
+    return this.terminal({ status: "cancelled" }, name, []);
+  }
+
+  /** The row fields that mirror a terminal outcome (the `$end` row is the source of truth). */
+  private projection(t: TerminalOutcome, finishedAt: number): Record<string, unknown> {
+    const data: Record<string, unknown> = { status: t.status };
+    if (t.status === "done") data.result = t.result ?? null;
+    if (t.status === "failed") {
+      const code = t.errorCode ?? UNEXPECTED;
+      const { errors, defaultErrorMessage } = this.o.def.command;
+      data.errorCode = code;
+      data.error = Object.hasOwn(errors, code) ? errors[code] : defaultErrorMessage;
+    }
+    data.finishedAt = finishedAt;
+    data.phase = null;
+    return data;
+  }
+
+  /** On failed/cancelled, renames the unique value so the key can be requested again. */
+  private uniqueRelease(t: TerminalOutcome): Record<string, unknown> {
+    const attr = this.o.def.command.uniqueAttr;
+    if (!attr || t.status === "done") return {};
+    const r = this.row as CommandRow & Record<string, unknown>;
+    const value = r[attr] ?? r.uniqueValue;
+    if (value == null) return {};
+    return { [attr]: `${String(value)}:erro:${this.row.id}` };
+  }
+
   /**
-   * The single terminal write: optional business chunks (done only), the step row,
-   * the row projection (existence guard) and the `$end` row, all in one transact.
-   * `$end` can be created once, so `failed` never overwrites `done` and vice versa.
-   * Task 5 extends this (error text code, unique release, onFailure chunks).
+   * The single terminal write: business chunks (done: the step's; failed: `onFailure`'s),
+   * the step row (done), the row projection (existence guard, plus the unique release on
+   * failed/cancelled) and the `$end` row, all in one transact. `$end` can be created once,
+   * so `failed` never overwrites `done` and vice versa.
    */
   private async terminal(t: TerminalOutcome, name: string | null, business: unknown[]): Promise<Outcome> {
+    if (t.status === "failed" && this.o.def.onFailure) {
+      try {
+        const extra = await this.o.def.onFailure(this.failureInfo(t));
+        business = [...business, ...(extra ?? [])];
+      } catch (e) {
+        // The chunks belong in the failure transaction: retry rather than fail without them.
+        this.log("ic.on_failure_error", { step: name, errorClass: className(e) });
+        return (this.halted ??= await this.retry());
+      }
+    }
     // Stop the phase buffer before awaiting an in-flight phase write, so a timer
     // firing during that await cannot chain a write that lands after the terminal.
     this.finishing = true;
@@ -430,11 +606,17 @@ class Execution {
     await this.phaseWrite;
     const now = this.o.now();
     const end = this.stepRow(END, name ? { step: name } : null, { outcome: t });
-    const tx: EngineOp[] = business.map((chunk): EngineOp => ({ op: "business", chunk }));
+    const tx: EngineOp[] = business.map(txOp);
     if (name && t.status === "done") tx.push({ op: "createStep", row: this.stepRow(name, t.result) });
-    tx.push({ op: "updateCommand", entity: this.entity, id: this.row.id, data: projection(t, now) });
+    tx.push({
+      op: "updateCommand",
+      entity: this.entity,
+      id: this.row.id,
+      data: { ...this.projection(t, now), ...this.uniqueRelease(t) },
+    });
     tx.push({ op: "createStep", row: end });
     let outcome: Outcome;
+    let ours = true;
     try {
       await this.o.store.transact(tx);
       outcome = outcomeOf(t);
@@ -443,17 +625,69 @@ class Execution {
       if ("outcome" in r) return (this.halted ??= r.outcome);
       // Another execution (or our lost response) wrote the terminal; a concurrent
       // executor may have rewritten `running` since, so re-project on Exists.
+      ours = r.via === "transient";
       outcome = r.via === "exists" ? await this.reproject(r.applied) : outcomeOf(r.applied.outcome!);
     }
     this.halted ??= outcome;
     this.log("ic.terminal", { status: outcome.kind, code: outcome.kind === "failed" ? outcome.code : undefined });
+    if (ours && outcome.kind === "failed" && this.o.def.afterFailure) {
+      try {
+        await this.o.def.afterFailure(this.failureInfo({ status: "failed", errorCode: outcome.code }));
+      } catch (e) {
+        this.log("ic.after_failure_error", { errorClass: className(e) });
+      }
+    }
     return outcome;
   }
 
-  /** Placeholder until Task 5 (attempts, backoff, exhaustion -> failed). */
-  private stepError(e: unknown, name: string | null): Outcome {
+  private failureInfo(t: TerminalOutcome) {
+    return { command: this.row, code: t.errorCode ?? UNEXPECTED, db: this.o.db };
+  }
+
+  /**
+   * A step failed with an exception: count the attempt and back off, or end as
+   * failed when attempts are exhausted or the backoff would land past the deadline.
+   */
+  private async stepError(e: unknown, name: string | null): Promise<Outcome> {
     this.log("ic.step_error", { step: name, errorClass: className(e) });
-    return { kind: "retry", at: this.o.now(), code: UNEXPECTED };
+    // Once this execution has an outcome, nothing else is written (no backoff after a terminal).
+    if (this.halted) return this.halted;
+    const attempts = this.row.attempts + 1;
+    const now = this.o.now();
+    const at = now + backoffMs(this.o.def.retry, attempts);
+    const max = this.o.def.retry.maximumAttempts;
+    const deadline = this.row.deadlineAt;
+    // Inside a terminal's own recovery we never start another terminal: retry instead.
+    if (!this.finishing) {
+      if (deadline != null && now >= deadline) return this.expire(name, "deadline");
+      if ((max > 0 && attempts >= max) || (deadline != null && at >= deadline)) {
+        return this.terminal({ status: "failed", errorCode: UNEXPECTED }, name, []);
+      }
+    }
+    return this.retry(attempts, at);
+  }
+
+  /** Counts an attempt and schedules the next one; never touches `status`. */
+  private async retry(
+    attempts = this.row.attempts + 1,
+    at = this.o.now() + backoffMs(this.o.def.retry, attempts),
+  ): Promise<Outcome> {
+    const gone = await this.writeRetry({ attempts, availableAt: at, errorCode: UNEXPECTED });
+    if (gone) return gone;
+    this.row = { ...this.row, attempts };
+    return { kind: "retry", at, code: UNEXPECTED };
+  }
+
+  /** upsert:false write of retry fields; returns `gone` when the command was deleted. */
+  private async writeRetry(data: Record<string, unknown>): Promise<Outcome | null> {
+    try {
+      await this.o.store.transact([{ op: "updateCommand", entity: this.entity, id: this.row.id, data }]);
+    } catch (e) {
+      if (e instanceof StoreMissingError) return this.gone("missing");
+      // Best effort: the scheduler still retries at `at`; the row keeps the old values.
+      this.log("ic.retry_write_error", { errorClass: className(e) });
+    }
+    return null;
   }
 
   // ---- phase buffer ------------------------------------------------------

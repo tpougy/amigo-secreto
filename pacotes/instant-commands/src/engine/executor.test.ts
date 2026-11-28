@@ -29,7 +29,7 @@ type Hooks = {
 function makeDef(h: Hooks = {}) {
   const calls = { carregar: 0, gravar: 0, run: 0 };
   const def: HandlerDef = {
-    command: { name: "sorteio", entity: ENTITY, errors: { GRUPO_INEXISTENTE: "Grupo não existe" }, deadlineMs: 60_000 },
+    command: { name: "sorteio", entity: ENTITY, errors: { GRUPO_INEXISTENTE: "Grupo não existe" }, defaultErrorMessage: "Falhou", deadlineMs: 60_000 },
     retry: resolveRetry(),
     steps: {
       carregar: (s: StepCtx, grupo: string) => {
@@ -563,7 +563,7 @@ describe("review fixes", () => {
     expect((cmd() as any).finishedAt).toBe(77);
   });
 
-  test("getStep failing transiently after a lost response: retry with no further writes; the applied terminal stands", async () => {
+  test("getStep failing transiently after a lost response: retry writes only retry fields; the applied terminal stands", async () => {
     const { store, run, cmd } = setup();
     const { def } = makeDef();
     store.inject({ kind: "loseResponse", when: (ops) => ops.some((o) => o.op === "business") });
@@ -579,7 +579,14 @@ describe("review fixes", () => {
       }
     };
     expect(await run(def)).toMatchObject({ kind: "retry", code: "UNEXPECTED" });
-    expect(writes.at(-1)!.some((o) => o.op === "business")).toBe(true);
+    // After the lost terminal only the retry bookkeeping may be written, never status/phase.
+    const lost = writes.findIndex((w) => w.some((o) => o.op === "business"));
+    for (const w of writes.slice(lost + 1)) {
+      for (const o of w) {
+        expect(o.op).toBe("updateCommand");
+        if (o.op === "updateCommand") expect(Object.keys(o.data).sort()).toEqual(["attempts", "availableAt", "errorCode"]);
+      }
+    }
     expect(store.businessLog).toEqual([CHUNK]);
     expect(cmd()?.status).toBe("done");
     // The terminal was applied: a later pick-up sees a terminal row and writes nothing.

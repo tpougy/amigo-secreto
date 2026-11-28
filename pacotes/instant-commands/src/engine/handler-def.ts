@@ -13,8 +13,11 @@ export type HandlerDef = {
     name: string;
     entity: string;
     errors: Record<string, string>;
+    /** Message written on the row for codes without an entry in `errors`. */
+    defaultErrorMessage: string;
     uniqueAttr?: string;
     deadlineMs?: number;
+    /** Max wait between request (`runAt ?? createdAt`) and start; undefined = 1 h, null = no limit. */
     maxQueueAgeMs?: number | null;
   };
   retry: RetryPolicy;
