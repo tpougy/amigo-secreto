@@ -4,6 +4,7 @@ import {
   StoreExistsError,
   StoreMissingError,
   StoreRejectedError,
+  StoreUniqueError,
   StoreTransientError,
   type CommandRow,
   type StepRow,
@@ -60,6 +61,29 @@ describe("MemoryStore refusals", () => {
     await expect(
       s.transact([{ op: "createCommand", entity: "e", id: "c", data: {} }]),
     ).rejects.toBeInstanceOf(StoreExistsError);
+  });
+
+  test("duplicate uniqueValue per entity throws StoreUniqueError and aborts everything", async () => {
+    const s = new MemoryStore();
+    s.seedCommand(cmd("a", { uniqueValue: "u" }));
+    await expect(
+      s.transact([
+        { op: "business", chunk: 1 },
+        { op: "createCommand", entity: "e", id: "n", data: { uniqueValue: "u" } },
+      ]),
+    ).rejects.toBeInstanceOf(StoreUniqueError);
+    expect(s.businessLog).toEqual([]);
+    expect(await s.loadCommand("e", "n")).toBeNull();
+    // update colliding with another row is refused too
+    s.seedCommand(cmd("b", { uniqueValue: "v" }));
+    await expect(
+      s.transact([{ op: "updateCommand", entity: "e", id: "b", data: { uniqueValue: "u" } }]),
+    ).rejects.toBeInstanceOf(StoreUniqueError);
+    // other entity may reuse the value; a row may keep its own value
+    await s.transact([
+      { op: "createCommand", entity: "other", id: "n", data: { uniqueValue: "u" } },
+      { op: "updateCommand", entity: "e", id: "a", data: { uniqueValue: "u", attempts: 1 } },
+    ]);
   });
 
   test("business chunks apply in order on commit", async () => {

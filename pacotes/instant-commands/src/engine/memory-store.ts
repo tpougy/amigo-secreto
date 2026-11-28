@@ -3,6 +3,7 @@ import {
   StoreMissingError,
   StoreRejectedError,
   StoreTransientError,
+  StoreUniqueError,
   type CommandRow,
   type CommandStatus,
   type CronRunRow,
@@ -92,11 +93,13 @@ export class MemoryStore implements Store {
         const key = `${op.entity}:${op.id}`;
         const cur = commands.get(key);
         if (!cur) throw new StoreMissingError("Updating entities that don't exist");
-        commands.set(key, { ...cur, ...structuredClone(op.data) } as CommandRow);
+        const next = { ...cur, ...structuredClone(op.data) } as CommandRow;
+        this.checkUnique(commands, key, next);
+        commands.set(key, next);
       } else if (op.op === "createCommand") {
         const key = `${op.entity}:${op.id}`;
         if (commands.has(key)) throw new StoreExistsError("Creating entities that exist");
-        commands.set(key, {
+        const created = {
           status: "scheduled",
           createdAt: this.now(),
           attempts: 0,
@@ -104,7 +107,9 @@ export class MemoryStore implements Store {
           ...structuredClone(op.data),
           id: op.id,
           entity: op.entity,
-        } as CommandRow);
+        } as CommandRow;
+        this.checkUnique(commands, key, created);
+        commands.set(key, created);
       } else {
         business.push(op.chunk);
       }
@@ -114,6 +119,15 @@ export class MemoryStore implements Store {
     this.businessLog.push(...business);
     this.notify();
     if (lose) throw new StoreTransientError("injected: response lost after apply");
+  }
+
+  private checkUnique(commands: Map<string, CommandRow>, key: string, row: CommandRow): void {
+    if (row.uniqueValue == null) return;
+    for (const [k, r] of commands) {
+      if (k !== key && r.entity === row.entity && r.uniqueValue === row.uniqueValue) {
+        throw new StoreUniqueError("record-not-unique");
+      }
+    }
   }
 
   private async read<T>(fn: () => T): Promise<T> {
@@ -185,7 +199,13 @@ export class MemoryStore implements Store {
   }
 
   private notify(): void {
-    for (const sub of [...this.subs]) this.fire(sub);
+    for (const sub of [...this.subs]) {
+      try {
+        this.fire(sub);
+      } catch {
+        // a throwing subscriber must not fail an already-committed transaction
+      }
+    }
   }
 
   getSchedule(name: string): Promise<ScheduleRow | null> {
