@@ -139,6 +139,12 @@ class Execution {
   private halted: Outcome | null = null;
   /** Set when the terminal write starts: no more phase writes from this execution. */
   private finishing = false;
+  /**
+   * Which terminal this execution is currently trying to write. A step error while
+   * recovering it escalates: done/cancelled -> full failure terminal; full failure ->
+   * minimal failure (no onFailure chunks); minimal failure -> plain retry.
+   */
+  private terminalMode: "done" | "cancelled" | "failed" | "minimal" | null = null;
   private pendingPhase: string | undefined;
   private timer: unknown;
   private phaseWrite: Promise<void> = Promise.resolve();
@@ -560,7 +566,12 @@ class Execution {
   /** The row fields that mirror a terminal outcome (the `$end` row is the source of truth). */
   private projection(t: TerminalOutcome, finishedAt: number): Record<string, unknown> {
     const data: Record<string, unknown> = { status: t.status };
-    if (t.status === "done") data.result = t.result ?? null;
+    if (t.status === "done") {
+      data.result = t.result ?? null;
+      // Clear the bookkeeping left by earlier retries.
+      data.errorCode = null;
+      data.error = null;
+    }
     if (t.status === "failed") {
       const code = t.errorCode ?? UNEXPECTED;
       const { errors, defaultErrorMessage } = this.o.def.command;
@@ -588,15 +599,22 @@ class Execution {
    * failed/cancelled) and the `$end` row, all in one transact. `$end` can be created once,
    * so `failed` never overwrites `done` and vice versa.
    */
-  private async terminal(t: TerminalOutcome, name: string | null, business: unknown[]): Promise<Outcome> {
-    if (t.status === "failed" && this.o.def.onFailure) {
+  private async terminal(
+    t: TerminalOutcome,
+    name: string | null,
+    business: unknown[],
+    minimal = false,
+  ): Promise<Outcome> {
+    this.terminalMode = minimal ? "minimal" : t.status;
+    if (t.status === "failed" && !minimal && this.o.def.onFailure) {
       try {
         const extra = await this.o.def.onFailure(this.failureInfo(t));
         business = [...business, ...(extra ?? [])];
       } catch (e) {
-        // The chunks belong in the failure transaction: retry rather than fail without them.
+        // The chunks belong in the failure transaction: retry rather than fail without
+        // them, until attempts/deadline run out (then the minimal failure terminal).
         this.log("ic.on_failure_error", { step: name, errorClass: className(e) });
-        return (this.halted ??= await this.retry());
+        return (this.halted ??= await this.stepError(e, name));
       }
     }
     // Stop the phase buffer before awaiting an in-flight phase write, so a timer
@@ -657,21 +675,31 @@ class Execution {
     const at = now + backoffMs(this.o.def.retry, attempts);
     const max = this.o.def.retry.maximumAttempts;
     const deadline = this.row.deadlineAt;
-    // Inside a terminal's own recovery we never start another terminal: retry instead.
-    if (!this.finishing) {
-      if (deadline != null && now >= deadline) return this.expire(name, "deadline");
-      if ((max > 0 && attempts >= max) || (deadline != null && at >= deadline)) {
-        return this.terminal({ status: "failed", errorCode: UNEXPECTED }, name, []);
+    const expired = deadline != null && now >= deadline;
+    const exhausted = (max > 0 && attempts >= max) || (deadline != null && at >= deadline);
+    if (expired || exhausted) {
+      const t: TerminalOutcome = { status: "failed", errorCode: expired ? EXPIRED : UNEXPECTED };
+      switch (this.terminalMode) {
+        case null:
+        case "done":
+        case "cancelled":
+          // `$end` is created once, so escalating from a failed done/cancel is safe.
+          if (expired) this.log("ic.expired", { step: name, reason: "deadline" });
+          return this.terminal(t, name, []);
+        case "failed":
+          // The full failure terminal keeps failing (e.g. a bad onFailure chunk): drop the chunks.
+          this.log("ic.on_failure_dropped", { step: name, code: t.errorCode, errorClass: className(e) });
+          return this.terminal(t, name, [], true);
+        case "minimal":
+          // Even the minimal terminal failed (store trouble): the next pick-up tries again.
+          break;
       }
     }
     return this.retry(attempts, at);
   }
 
   /** Counts an attempt and schedules the next one; never touches `status`. */
-  private async retry(
-    attempts = this.row.attempts + 1,
-    at = this.o.now() + backoffMs(this.o.def.retry, attempts),
-  ): Promise<Outcome> {
+  private async retry(attempts: number, at: number): Promise<Outcome> {
     const gone = await this.writeRetry({ attempts, availableAt: at, errorCode: UNEXPECTED });
     if (gone) return gone;
     this.row = { ...this.row, attempts };

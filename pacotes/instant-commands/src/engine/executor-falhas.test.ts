@@ -488,3 +488,76 @@ describe("edge cases", () => {
     expect(await run(def)).toEqual({ kind: "gone" });
   });
 });
+
+describe("terminals that keep failing escalate (I1)", () => {
+  const three = () => resolveRetry({ maximumAttempts: 3 });
+
+  test("permanently rejected done chunk: failed/UNEXPECTED after the configured attempts, unique released", async () => {
+    const { store, run, cmd, end } = setup(row({ chave: "g1:2" }));
+    store.inject({ kind: "rejectBusiness", when: (c) => c === CHUNK, as: "missing" });
+    const { def } = makeDef({}, { uniqueAttr: "chave" });
+    def.retry = three();
+    expect((await run(def)).kind).toBe("retry");
+    expect((await run(def)).kind).toBe("retry");
+    expect(await run(def)).toEqual({ kind: "failed", code: "UNEXPECTED" });
+    expect(cmd()).toMatchObject({ status: "failed", errorCode: "UNEXPECTED", error: DEFAULT_MSG, chave: "g1:2:erro:c1" });
+    expect(end()?.outcome).toEqual({ status: "failed", errorCode: "UNEXPECTED" });
+    expect(store.businessLog).toEqual([]);
+  });
+
+  test("permanently rejected onFailure chunk: failed/UNEXPECTED after attempts, without the chunk", async () => {
+    const { store, run, cmd, logs } = setup(row({ chave: "g1:2" }));
+    store.inject({ kind: "rejectBusiness", when: (c) => c === FAIL_CHUNK, as: "rejected" });
+    const { def } = makeDef(
+      { gravar: (s) => s.fail("GRUPO_ENCERRADO") },
+      { uniqueAttr: "chave" },
+      { onFailure: () => [FAIL_CHUNK] },
+    );
+    def.retry = three();
+    expect((await run(def)).kind).toBe("retry");
+    expect((await run(def)).kind).toBe("retry");
+    expect(await run(def)).toEqual({ kind: "failed", code: "UNEXPECTED" });
+    expect(cmd()).toMatchObject({ status: "failed", errorCode: "UNEXPECTED", chave: "g1:2:erro:c1" });
+    expect(store.businessLog).toEqual([]);
+    expect(logs.some((l) => l.ev === "ic.on_failure_dropped")).toBe(true);
+  });
+
+  test("onFailure that always throws: failed/UNEXPECTED after attempts, without chunks", async () => {
+    const { store, run, cmd, logs } = setup();
+    const { def } = makeDef(
+      { gravar: (s) => s.fail("GRUPO_ENCERRADO") },
+      {},
+      {
+        onFailure: () => {
+          throw new TypeError("nope");
+        },
+      },
+    );
+    def.retry = three();
+    expect((await run(def)).kind).toBe("retry");
+    expect((await run(def)).kind).toBe("retry");
+    expect(await run(def)).toEqual({ kind: "failed", code: "UNEXPECTED" });
+    expect(cmd()?.status).toBe("failed");
+    expect(store.businessLog).toEqual([]);
+    expect(logs.find((l) => l.ev === "ic.on_failure_dropped")?.f.errorClass).toBe("TypeError");
+    expect(JSON.stringify(logs)).not.toContain("nope");
+  });
+
+  test("failing failure terminal past the deadline: minimal failed/EXPIRED", async () => {
+    const { store, clock, run, cmd } = setup();
+    store.inject({ kind: "rejectBusiness", when: (c) => c === FAIL_CHUNK, as: "rejected" });
+    const { def } = makeDef(
+      {
+        gravar: (s) => {
+          clock.t += 120_000;
+          return s.fail("GRUPO_ENCERRADO");
+        },
+      },
+      { deadlineMs: 60_000 },
+      { onFailure: () => [FAIL_CHUNK] },
+    );
+    expect(await run(def)).toEqual({ kind: "failed", code: "EXPIRED" });
+    expect(cmd()?.status).toBe("failed");
+    expect(store.businessLog).toEqual([]);
+  });
+});

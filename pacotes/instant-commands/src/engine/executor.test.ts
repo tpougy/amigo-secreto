@@ -184,6 +184,10 @@ describe("execute: happy path and exactly-once", () => {
     expect(calls.carregar).toBe(1);
     expect(calls.gravar).toBe(4);
     expect(cmd()?.deadlineAt).toBe(NOW + 60_000);
+    // retries left errorCode on the row; the done projection clears it
+    expect((cmd() as any).attempts).toBe(3);
+    expect((cmd() as any).errorCode).toBeNull();
+    expect((cmd() as any).error).toBeNull();
   });
 
   test("$end already present at start: re-projects the outcome and runs nothing", async () => {
@@ -559,7 +563,7 @@ describe("review fixes", () => {
     });
     expect(await run(def)).toEqual({ kind: "done", result: { pares: 9 } });
     expect(cmd()?.status).toBe("done");
-    expect((cmd() as any).errorCode).toBeUndefined();
+    expect((cmd() as any).errorCode).toBeNull();
     expect((cmd() as any).finishedAt).toBe(77);
   });
 
