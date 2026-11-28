@@ -38,7 +38,7 @@
 
 ---
 
-### Tarefa 1: `bun run dev` contra o app de desenvolvimento
+### Task 1: `bun run dev` contra o app de desenvolvimento
 
 **Arquivos:**
 - Criar: `scripts/dev.ts`. Ele roda em paralelo, com prefixo nos logs:
@@ -60,7 +60,7 @@
   - o front abre em `localhost` logado no app de dev, conferido pelo `appId` no painel de rede.
 - [ ] **Passo 3:** commit: `chore: bun run dev contra o app amigo-secreto-dev`.
 
-### Tarefa 2: Declarações no `schema()` e regras com `locks`
+### Task 2: Declarações no `schema()` e regras com `locks`
 
 **Arquivos:**
 - Modificar: `pacotes/instant/schema.ts`. Passa a usar `schema()` com `commands: { sorteio, reabertura, "exclusao-conta" }`, com as declarações de hoje (`pacotes/instant/commands.ts`) traduzidas:
@@ -88,7 +88,7 @@
 - [ ] **Passo 5:** `cd pacotes/instant && bun run test`. Esperado: PASS.
 - [ ] **Passo 6:** commit: `feat(instant): commands no schema() e locks nas regras`.
 
-### Tarefa 3: Handlers reescritos
+### Task 3: Handlers reescritos
 
 **Arquivos:**
 - Modificar: `worker/handlers/sorteio.ts`, `reabertura.ts` e `exclusaoConta.ts`, com `handler(schema.commands.x, { retry, queue, steps, run })`, e `worker/handlers/comum.ts` (sai `RETRY_PASSO_PADRAO`, porque `retry: "longo"` o substitui).
@@ -124,7 +124,7 @@
 - [ ] **Passo 4:** rodar `cd worker && bun run test` e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(worker): handlers na instant-commands v2`.
 
-### Tarefa 4: Crons e `main.ts`
+### Task 4: Crons e `main.ts`
 
 **Arquivos:**
 - Criar: `worker/crons.ts`, com:
@@ -145,7 +145,7 @@
 - [ ] **Passo 4:** `cd worker && bun run test`, depois `bun run dev`. Esperado: testes PASS, e no dev, criar um grupo, sortear e reabrir pela tela termina `done`.
 - [ ] **Passo 5:** commit: `feat(worker): crons e main.ts na v2, sem OpenWorkflow`.
 
-### Tarefa 5: Front com `useCommand`
+### Task 5: Front com `useCommand`
 
 **Arquivos:**
 - Modificar:
@@ -167,7 +167,7 @@
 - [ ] **Passo 5:** `bun run dev`, sortear, recarregar a página no meio, ver a fase e o `done`, tentar sortear duas vezes rápido e ver a recusa. Registrar no commit o que foi conferido.
 - [ ] **Passo 6:** commit: `feat(app): useCommand no painel do sorteio e na conta`.
 
-### Tarefa 6: MCP e e2e de produção
+### Task 6: MCP e e2e de produção
 
 **Arquivos:**
 - Modificar: `mcp/ferramentas.ts` e o teste. Ele só lê `sorteio.status === "done"`, então só confirme que compila com o schema novo. O Dockerfile do MCP copia `pacotes/instant`; confira se ele precisa agora de `pacotes/instant-commands/src/define` (import do `schema()`) e acrescente ao `COPY` se precisar.
@@ -179,7 +179,7 @@
 - [ ] **Passo 3:** rodar o `scripts/e2e-producao.ts` contra o **app de dev** (variáveis de dev; o script aceita o alvo por argumento; acrescente `--alvo dev` se ainda não existir). Esperado: duas rodadas de sorteio e uma reabertura `done`, e zero sobras.
 - [ ] **Passo 4:** commit: `chore: MCP, e2e e Dockerfiles para a v2`.
 
-### Tarefa 7: Limpeza da v1 e da infra do OpenWorkflow
+### Task 7: Limpeza da v1 e da infra do OpenWorkflow
 
 **Arquivos:**
 - Remover da `instant-commands`:
@@ -199,7 +199,7 @@
 - [ ] **Passo 2:** `git grep -n "openworkflow\|sendCommand(db.core\|instant-commands/worker\|ow\.db"`. Esperado: só ocorrências em `docs/` históricos.
 - [ ] **Passo 3:** commit: `chore: remove a v1, o OpenWorkflow e o painel`.
 
-### Tarefa 8: Runbook e corte em produção
+### Task 8: Runbook e corte em produção
 
 **Precisa de ok explícito do Thomaz antes do Passo 3 e de cada passo de produção.**
 

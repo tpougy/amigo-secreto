@@ -66,7 +66,7 @@ Situações que a spec implica mas nenhum teste natural cobre. Cada uma ganha te
 
 ---
 
-### Tarefa 1: Apps de teste/dev e protótipo das garantias
+### Task 1: Apps de teste/dev e protótipo das garantias
 
 Fixa, como testes, o que o design supõe do servidor e do SDK. Se algum teste mostrar o contrário, **pare e reporte**: o design muda antes de seguir.
 
@@ -100,7 +100,7 @@ Fixa, como testes, o que o design supõe do servidor e do SDK. Se algum teste mo
 - [ ] **Passo 6:** `cd pacotes/instant-commands && bunx tsc --noEmit -p .`. Esperado: sem erros.
 - [ ] **Passo 7:** commit: `test(instant-commands): apps v2/dev e garantias do servidor para o motor`.
 
-### Tarefa 2: Ids determinísticos, `Store` e `MemoryStore`
+### Task 2: Ids determinísticos, `Store` e `MemoryStore`
 
 **Arquivos:**
 - Criar: `src/engine/ids.ts`, `src/engine/store.ts`, `src/engine/memory-store.ts`.
@@ -191,7 +191,7 @@ O `ScheduleRow`/`CronRunRow` estão definidos na Tarefa 7. Declare-os aqui como 
 - [ ] **Passo 5:** rodar `bun test src/engine`. Esperado: PASS.
 - [ ] **Passo 6:** commit: `feat(instant-commands): ids determinísticos, Store e MemoryStore`.
 
-### Tarefa 3: Histórico de passos e políticas de retry
+### Task 3: Histórico de passos e políticas de retry
 
 **Arquivos:**
 - Criar: `src/engine/history.ts`, `src/engine/retry.ts`.
@@ -228,7 +228,7 @@ export class StepHistory {
 - [ ] **Passo 4:** rodar e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(instant-commands): histórico de passos e retry`.
 
-### Tarefa 4: Executor I: replay, passos, `commit` e `done` com "uma vez só"
+### Task 4: Executor I: replay, passos, `commit` e `done` com "uma vez só"
 
 Leia a spec, seções 5.2 e 6.
 
@@ -301,7 +301,7 @@ export async function execute(o: { store: Store; def: HandlerDef; row: CommandRo
 - [ ] **Passo 4:** rodar e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(instant-commands): executor com replay e passos uma vez só`.
 
-### Tarefa 5: Executor II: falha, retry, prazo, sleep, cancelamento e agendamento
+### Task 5: Executor II: falha, retry, prazo, sleep, cancelamento e agendamento
 
 **Arquivos:**
 - Modificar: `src/engine/executor.ts`.
@@ -342,7 +342,7 @@ export async function execute(o: { store: Store; def: HandlerDef; row: CommandRo
 - [ ] **Passo 4:** rodar e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(instant-commands): falha, retry, prazo, sleep e agendamento no executor`.
 
-### Tarefa 6: Escalonador, descoberta, trava e desligamento
+### Task 6: Escalonador, descoberta, trava e desligamento
 
 Leia a spec, seções 5.3 e 5.4.
 
@@ -396,7 +396,7 @@ export async function acquireLock(store: Store, slot: string, o: { wait: boolean
 - [ ] **Passo 4:** rodar e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(instant-commands): escalonador, descoberta e trava de worker único`.
 
-### Tarefa 7: Crons
+### Task 7: Crons
 
 **Arquivos:**
 - Criar: `src/engine/cron.ts`.
@@ -432,7 +432,7 @@ export function nextRun(schedule: string, timezone: string | undefined, after: n
 - [ ] **Passo 4:** rodar e confirmar PASS.
 - [ ] **Passo 5:** commit: `feat(instant-commands): crons no motor próprio`.
 
-### Tarefa 8: `InstantStore` e suíte de contrato
+### Task 8: `InstantStore` e suíte de contrato
 
 **Arquivos:**
 - Criar: `src/engine/instant-store.ts`.
@@ -471,7 +471,7 @@ export function classifyInstantError(e: unknown): Error; // mapeia para as class
 - [ ] **Passo 4:** rodar as duas suítes. Esperado: PASS nas duas.
 - [ ] **Passo 5:** commit: `feat(instant-commands): InstantStore e suíte de contrato`.
 
-### Tarefa 9: Declaração: `command()`, `schema()`, `perms()`, `unique`, `locks`
+### Task 9: Declaração: `command()`, `schema()`, `perms()`, `unique`, `locks`
 
 Leia a spec, seções 1, 3 e 4.
 
@@ -544,7 +544,7 @@ export const COMMAND_STATUS_V2: readonly ["pending", "scheduled", "running", "do
 - [ ] **Passo 6:** rodar `bun run test`. Esperado: PASS (inclusive a suíte v1, inalterada).
 - [ ] **Passo 7:** commit: `feat(instant-commands): command(), schema(), perms(), unique e locks`.
 
-### Tarefa 10: Front: `commandStore` e adaptador Svelte
+### Task 10: Front: `commandStore` e adaptador Svelte
 
 Leia a spec, seção 2.
 
@@ -599,7 +599,7 @@ export function init<S extends InstantSchemaDef<any, any, any> & { commands: Rec
 - [ ] **Passo 6:** rodar `bun run test` e confirmar PASS.
 - [ ] **Passo 7:** commit: `feat(instant-commands): useCommand e commandStore no front`.
 
-### Tarefa 11: Worker: `init` do admin, `handler()` e `startWorker`
+### Task 11: Worker: `init` do admin, `handler()` e `startWorker`
 
 Leia a spec, seção 6.
 
@@ -647,7 +647,7 @@ export function init<S extends InstantSchemaDef<any, any, any> & { commands: Rec
 - [ ] **Passo 5:** rodar `bun run test` e confirmar PASS.
 - [ ] **Passo 6:** commit: `feat(instant-commands): init do admin, handler() e startWorker`.
 
-### Tarefa 12: Utilitários de teste e README
+### Task 12: Utilitários de teste e README
 
 **Arquivos:**
 - Criar: `src/admin/testing.ts` (export `"./testing"`).
