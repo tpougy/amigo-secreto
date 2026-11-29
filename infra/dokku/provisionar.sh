@@ -98,7 +98,8 @@ if [ "$(rep proxy amigo-worker proxy-enabled)" = false ]; then ok "proxy desliga
   mudou "proxy:disable"
 fi
 # Um worker por vez: sem checks, o container antigo para antes de o novo subir (o lock `icWorker`
-# do motor é só otimização; ver pacotes/instant-commands/README.md, "Operating the worker").
+# do motor é só otimização; ver o README do pacote instant-commands,
+# https://github.com/tpougy/instant-commands, "Operating the worker").
 if [ "$(rep checks amigo-worker checks-disabled-list)" = _all_ ]; then ok "checks desligados"; else
   dokku checks:disable amigo-worker >/dev/null
   mudou "checks:disable"

@@ -1,6 +1,6 @@
 # Amigo Secreto
 
-Piloto de amigo secreto para validar a stack do Pluto: InstantDB self-hosted (instantdb-rust), Svelte SPA, worker com o motor do `instant-commands` (estado no Instant), servidor MCP com Google e deploy em Dokku e Cloudflare Workers (arquivos estáticos). Tudo em Bun/TypeScript (Bun 1.4.5, nunca Node). A ideia, as telas e o registro de achados estão em `docs/ideias.md` (o §10 tem os achados e as respostas às 9 perguntas do piloto).
+Piloto de amigo secreto para validar a stack do Pluto: InstantDB self-hosted (instantdb-rust), Svelte SPA, worker com o motor do [`instant-commands`](https://github.com/tpougy/instant-commands) (pacote do npm; estado no Instant), servidor MCP com Google e deploy em Dokku e Cloudflare Workers (arquivos estáticos). Tudo em Bun/TypeScript (Bun 1.4.5, nunca Node). A ideia, as telas e o registro de achados estão em `docs/ideias.md` (o §10 tem os achados e as respostas às 9 perguntas do piloto).
 
 Em produção: front em https://amigo.tpou.gy (Worker `amigo-secreto`; reserva https://amigo-secreto.thomaz-pougy.workers.dev), MCP em https://amigo-mcp.app.tpou.gy/mcp, Instant em https://instant.tpou.gy.
 
