@@ -42,7 +42,7 @@ export const draw = command({
 const _schema = defineSchema({
   entities: {
     $users: i.entity({ email: i.string().unique().indexed().optional() }),
-    groups: i.entity({ title: i.string(), status: i.string() }),
+    groups: i.entity({ title: i.string(), status: i.string(), eventAt: i.number().indexed().optional() }),
     participants: i.entity({ name: i.string() }),
     pairs: i.entity({ giver: i.string(), receiver: i.string() }),
   },
@@ -138,24 +138,26 @@ export const drawHandler = handler(schema.commands.draw, {
   },
 });
 
-// ---- worker/cleanup.ts -----------------------------------------------------------------------
-/** Deletes the engine's step rows older than 30 days (this is the app's job). */
-async function purgeOldSteps(s: CronStepCtx) {
-  const cutoff = Date.now() - 30 * 24 * 3_600_000; // inside the step: `run` must stay deterministic
-  const { icSteps } = await s.db.query({ icSteps: { $: { where: { createdAt: { $lt: cutoff } }, limit: 500 } } });
+// ---- worker/close-groups.ts ------------------------------------------------------------------
+/** Closes drawn groups whose event is over: app data, so an app cron. */
+async function closePastGroups(s: CronStepCtx) {
+  const now = Date.now(); // inside the step: `run` must stay deterministic
+  const { groups } = await s.db.query({
+    groups: { $: { where: { status: "drawn", eventAt: { $lt: now } }, limit: 500 } },
+  });
   return s.commit(
-    icSteps.map((r) => s.db.tx.icSteps[r.id]!.delete()),
-    { deleted: icSteps.length },
+    groups.map((g) => s.db.tx.groups[g.id]!.update({ status: "closed" }, { upsert: false })),
+    { closed: groups.length },
   );
 }
 
-export const cleanup = cron({
-  name: "cleanup-steps",
+export const closeGroups = cron({
+  name: "close-past-groups",
   schedule: "0 3 * * *",
   timezone: "America/Sao_Paulo",
-  steps: { purgeOldSteps },
+  steps: { closePastGroups },
   async run(ctx) {
-    await ctx.steps.purgeOldSteps();
+    await ctx.steps.closePastGroups();
   },
 });
 
@@ -168,8 +170,9 @@ export async function main() {
     schema,
   });
   db.handle(drawHandler);
-  db.cron(cleanup);
-  await db.startWorker(); // throws if a command of the schema has no handler
+  db.cron(closeGroups);
+  // Also registers the built-in `ic-history-cleanup` cron (see "Engine history cleanup").
+  await db.startWorker({ history: { timezone: "America/Sao_Paulo" } }); // throws if a command has no handler
 }
 
 // ---- app/src/lib/instant.ts (front, Svelte 5) ------------------------------------------------

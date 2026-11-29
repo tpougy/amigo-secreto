@@ -83,7 +83,7 @@ export const draw = command({
 const _schema = defineSchema({
   entities: {
     $users: i.entity({ email: i.string().unique().indexed().optional() }),
-    groups: i.entity({ title: i.string(), status: i.string() }),
+    groups: i.entity({ title: i.string(), status: i.string(), eventAt: i.number().indexed().optional() }),
     participants: i.entity({ name: i.string() }),
     pairs: i.entity({ giver: i.string(), receiver: i.string() }),
   },
@@ -242,28 +242,30 @@ The step context (`Step<typeof schema.commands.x>` or `Step<"x">`) has `db` (the
 step is retried with backoff; when the attempts run out the command ends `failed`/`UNEXPECTED`.
 A commit/done holds at most 500 operations (a larger one is a definition error).
 
-#### 4. A cron (`worker/cleanup.ts`)
+#### 4. A cron (`worker/close-groups.ts`)
 
 ```ts
 import { cron, type CronStepCtx } from "instant-commands/admin";
 
-/** Deletes the engine's step rows older than 30 days (this is the app's job). */
-async function purgeOldSteps(s: CronStepCtx) {
-  const cutoff = Date.now() - 30 * 24 * 3_600_000; // inside the step: `run` must stay deterministic
-  const { icSteps } = await s.db.query({ icSteps: { $: { where: { createdAt: { $lt: cutoff } }, limit: 500 } } });
+/** Closes drawn groups whose event is over: app data, so an app cron. */
+async function closePastGroups(s: CronStepCtx) {
+  const now = Date.now(); // inside the step: `run` must stay deterministic
+  const { groups } = await s.db.query({
+    groups: { $: { where: { status: "drawn", eventAt: { $lt: now } }, limit: 500 } },
+  });
   return s.commit(
-    icSteps.map((r) => s.db.tx.icSteps[r.id]!.delete()),
-    { deleted: icSteps.length },
+    groups.map((g) => s.db.tx.groups[g.id]!.update({ status: "closed" }, { upsert: false })),
+    { closed: groups.length },
   );
 }
 
-export const cleanup = cron({
-  name: "cleanup-steps",
+export const closeGroups = cron({
+  name: "close-past-groups",
   schedule: "0 3 * * *",
   timezone: "America/Sao_Paulo",
-  steps: { purgeOldSteps },
+  steps: { closePastGroups },
   async run(ctx) {
-    await ctx.steps.purgeOldSteps();
+    await ctx.steps.closePastGroups();
   },
 });
 ```
@@ -272,13 +274,16 @@ A cron has the same context without `command`, `done` and `fail`. Each run is a 
 `runOnStart: true` also runs it when the worker starts. The schedule and time zone are validated when
 declared.
 
+Crons are for the app's own periodic work. The engine's history (`icSteps`, `icRuns`) is not: the
+worker cleans it up by itself with a built-in cron (see [Engine history cleanup](#engine-history-cleanup)).
+
 #### 5. The worker (`worker/main.ts`)
 
 ```ts
 import { init } from "instant-commands/admin";
 import schema from "../instant.schema";
 import { drawHandler } from "./draw";
-import { cleanup } from "./cleanup";
+import { closeGroups } from "./close-groups";
 
 const db = init({
   appId: process.env.INSTANT_APP_ID!,
@@ -287,8 +292,9 @@ const db = init({
   schema,
 });
 db.handle(drawHandler);
-db.cron(cleanup);
-await db.startWorker(); // throws if a command of the schema has no handler
+db.cron(closeGroups);
+// Also registers the built-in `ic-history-cleanup` cron (see "Engine history cleanup").
+await db.startWorker({ history: { timezone: "America/Sao_Paulo" } }); // throws if a command has no handler
 ```
 
 `startWorker` options: `concurrency` (2), `pollMs` (30 s, for scheduled commands, sleeps and
@@ -432,11 +438,22 @@ after `done`.
 
 ### Engine history cleanup
 
-`startWorker` registers a built-in cron named `ic-history-cleanup`, so no project has to write
-one. Each run deletes, in batches of at most 500 operations, every `icSteps` row with `createdAt`
-older than the retention and every finished (`done`, `failed`, `cancelled`) `icRuns` row with
-`finishedAt` older than the retention. Running and pending runs and command rows are never
-touched. Options (all optional):
+Every step leaves a row in `icSteps` and every cron run a row in `icRuns`; nothing in the engine
+needs them once a run is long over. So `startWorker` registers a built-in cron named
+`ic-history-cleanup` and no project has to write one. It is on by default: the example above only
+passes `history` to set the time zone.
+
+Each run deletes:
+
+- every `icSteps` row with `createdAt` older than the retention, whatever the status of its command
+  or run (a run that old is long past any deadline or retries);
+- every finished (`done`, `failed`, `cancelled`) `icRuns` row with `finishedAt` older than the retention.
+
+`pending` and `running` runs are never touched, and neither are command rows: commands are app data
+(the app decides if and when to delete them). The deletions go in batches of at most 500 operations,
+each batch a durable step (after a crash, the run resumes after the last committed batch); one run does at most 200 batches
+(100,000 rows) and leaves the rest to the next run. Otherwise it is a normal cron: each run is an
+`icRuns` row and shows up in the worker log (`ic.cron.*` events).
 
 ```ts
 await db.startWorker({
@@ -451,10 +468,9 @@ await db.startWorker({
 | `timezone` | the process time zone (as in `cron()`; UTC only if the process runs in UTC) |
 
 Invalid values throw `CommandDefinitionError` from `startWorker`, before anything starts. Pass
-`history: false` to not register it (then clean up yourself). Registering your own cron named
-`ic-history-cleanup` is a definition error unless `history` is `false`.
-
-`icSteps` rows older than the retention are deleted regardless of the status of the run they belong to (a run that old is long past any deadline or retries).
+`history: false` to turn it off (then the history grows until you clean it up yourself).
+Registering your own cron named `ic-history-cleanup` is a definition error unless `history` is
+`false`.
 
 ### Crons
 
