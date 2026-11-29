@@ -93,6 +93,8 @@ export function init<S extends SchemaWithCommands, UseDates extends boolean = fa
         defs,
         crons: [...crons.values()],
         db,
+        // Replay twice (determinism check) unless NODE_ENV is "production": production deployments
+        // MUST set NODE_ENV=production, or every command's `run` is replayed a second time.
         opts: { ...opts, log, devReplayTwice: opts.devReplayTwice ?? process.env.NODE_ENV !== "production" },
       });
       scheduler = s;

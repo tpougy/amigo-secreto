@@ -88,6 +88,46 @@ describe("handler()", () => {
   });
 });
 
+describe("ctx.schedule.after", () => {
+  test("a scheduled command with unique carries its unique value; the same args again collide", async () => {
+    const origem = command({ entity: "origens", args: { n: i.number() }, allow: { create: "true", view: "true" }, defaultErrorMessage: "x" });
+    const agendado = command({
+      entity: "agendados",
+      args: { n: i.number() },
+      unique: { args: ["n"] },
+      allow: { create: "true", view: "true" },
+      defaultErrorMessage: "x",
+    });
+    const app2 = schema({ entities: {}, commands: { origem, agendado } });
+    const store = new MemoryStore({ uniqueAttrs: { agendados: "uniqueKey" } });
+    const db = init({ appId: "00000000-0000-0000-0000-000000000000", adminToken: "x", schema: app2 });
+    stops.push(() => db.stopWorker());
+    db.handle(
+      handler(origem, {
+        retry: { maximumAttempts: 1, initialInterval: "1ms" },
+        steps: {},
+        async run(ctx, { n }) {
+          return done([ctx.schedule.after("1h", agendado, { n }, { key: "a" })], null);
+        },
+      }),
+    );
+    db.handle(handler(agendado, { steps: {}, async run() {} }));
+    await db.startWorker({ wrapStore: () => store, handleSignals: false, pollMs: 60_000, log: () => {}, devReplayTwice: false });
+
+    seed(store, "origens", "o1", { n: 5 });
+    await waitFor(() => store.commands.get("origens:o1")?.status === "done");
+    const agendados = () => [...store.commands.values()].filter((c) => c.entity === "agendados");
+    expect(agendados()).toHaveLength(1);
+    expect(agendados()[0]).toMatchObject({ status: "scheduled", uniqueValue: "5", args: { n: 5 } });
+
+    // Another run scheduling the same args: the unique value is taken, so its done is refused (step error).
+    seed(store, "origens", "o2", { n: 5 });
+    await waitFor(() => store.commands.get("origens:o2")?.status === "failed");
+    expect((store.commands.get("origens:o2") as any).errorCode).toBe("UNEXPECTED");
+    expect(agendados()).toHaveLength(1);
+  });
+});
+
 describe("cron()", () => {
   test("validates schedule and timezone up front", () => {
     expect(() => cron({ name: "c", schedule: "not a cron", async run() {} })).toThrow(CommandDefinitionError);

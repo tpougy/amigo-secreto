@@ -2,10 +2,11 @@
 // internal shapes (`HandlerDef`, `CronDef`). Validated when declared (fail fast).
 import type { InstantAdminDatabase, InstantSchemaDef } from "@instantdb/admin";
 import type { CommandArgs, CommandDecl, CommandErrorCode, CommandResult, CommandSpecV2, DeclaredErrorCode } from "../define/types";
+import { uniqueValue } from "../define/unique";
 import { nextRun } from "../engine/cron";
-import { COMMIT, type CommitResult, type CronDef, type HandlerDef, type StepFn } from "../engine/handler-def";
+import { COMMIT, type CommitResult, type CronDef, type HandlerDef, type RunCtx, type StepFn } from "../engine/handler-def";
 import { resolveRetry, type RetryPolicy, type RetryPreset } from "../engine/retry";
-import type { CommandRow } from "../engine/store";
+import type { CommandRow, EngineOp } from "../engine/store";
 import { CommandDefinitionError } from "../errors";
 import type { Register } from "./index";
 
@@ -90,6 +91,21 @@ export function done<R>(ops: unknown[], result: R): Finished<R> {
   return { [COMMIT]: "done", ops, output: result } as Finished<R>;
 }
 
+/**
+ * The engine's `schedule.after` knows only entity and args; a target that declares `unique`
+ * also needs its unique value (the attribute is required), computed here from the declaration.
+ * The op is completed in place: the engine recognizes its own ops by identity.
+ */
+function withUniqueSchedule<C extends Pick<RunCtx, "schedule">>(ctx: C): C {
+  const after: RunCtx["schedule"]["after"] = (when, cmd, args, o) => {
+    const op = ctx.schedule.after(when, cmd, args, o) as Extract<EngineOp, { op: "createCommand" }>;
+    const decl = cmd as Partial<CommandDecl<any>>;
+    if (decl.uniqueAttr && decl.spec) op.data.uniqueValue = uniqueValue(decl as CommandDecl<any>, args);
+    return op;
+  };
+  return { ...ctx, schedule: { ...ctx.schedule, after } };
+}
+
 function stepProblems(steps: Record<string, unknown>): string[] {
   const problems: string[] = [];
   for (const [k, fn] of Object.entries(steps)) {
@@ -137,7 +153,7 @@ export function handler<D extends CommandDecl<any>, St extends Record<string, St
     retry: retry!,
     ...(o.queue ? { queueBy: o.queue.by } : {}),
     steps: { ...o.steps } as unknown as Record<string, StepFn>,
-    run: o.run as unknown as HandlerDef["run"],
+    run: (ctx, args) => (o.run as unknown as HandlerDef["run"])(withUniqueSchedule(ctx), args),
     ...(o.onFailure ? { onFailure: o.onFailure as unknown as HandlerDef["onFailure"] } : {}),
     ...(o.afterFailure ? { afterFailure: o.afterFailure as unknown as HandlerDef["afterFailure"] } : {}),
   };
@@ -178,6 +194,6 @@ export function cron<St extends Record<string, CronStepFn>>(o: {
     ...(o.runOnStart !== undefined ? { runOnStart: o.runOnStart } : {}),
     retry: retry!,
     steps: { ...(o.steps ?? {}) } as unknown as Record<string, StepFn>,
-    run: o.run as unknown as CronDef["run"],
+    run: (ctx) => (o.run as unknown as CronDef["run"])(withUniqueSchedule(ctx)),
   };
 }

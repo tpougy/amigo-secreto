@@ -2,7 +2,7 @@
 // (v2 test app), with the organizer sending through the core front.
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { handler, init, type Passo } from "../../../src/admin";
+import { handler, init, type HandlerDef, type Passo } from "../../../src/admin";
 import { StoreTransientError, type EngineOp, type Store } from "../../../src/engine/store";
 import { uniqueValue } from "../../../src/define/unique";
 import { createCommandStore, type CommandView } from "../../../src/front/store";
@@ -14,6 +14,7 @@ const prefixo = novoPrefixo("worker");
 const admin = adminIC2() as any;
 const grupos: string[] = [];
 const comandos: string[] = [];
+const usuarios: string[] = [];
 const workers: { stopWorker(): Promise<void> }[] = [];
 
 afterEach(async () => {
@@ -25,7 +26,14 @@ afterAll(async () => {
   if (grupos.length) await admin.transact(grupos.map((g) => admin.tx.grupos[g].delete()));
   const notas = await notasDe(comandos);
   if (notas.length) await admin.transact(notas.map((n) => admin.tx.notas[n.id].delete()));
+  for (const id of usuarios) await admin.auth.deleteUser({ id });
 }, 30_000);
+
+async function usuario() {
+  const u = await criarUsuarioIC2(prefixo);
+  usuarios.push(u.id);
+  return u;
+}
 
 type Carga = { grupoId: string; rodada: number; participantes: string[] };
 type Hooks = { carregando?: () => Promise<void> };
@@ -70,7 +78,7 @@ const reabertura = handler(reabrir, { steps: {}, async run() {} });
 
 type Ev = { ev: string; f: Record<string, unknown> };
 
-async function iniciar(o: { hooks?: Hooks; wrapStore?: (s: Store) => Store } = {}) {
+async function iniciar(o: { hooks?: Hooks; wrapStore?: (s: Store) => Store; reabertura?: HandlerDef } = {}) {
   const db = init({
     appId: process.env.IC2_TEST_APP_ID!,
     adminToken: process.env.IC2_TEST_ADMIN_TOKEN!,
@@ -78,7 +86,7 @@ async function iniciar(o: { hooks?: Hooks; wrapStore?: (s: Store) => Store } = {
     schema,
   });
   db.handle(sorteio(o.hooks));
-  db.handle(reabertura);
+  db.handle(o.reabertura ?? reabertura);
   const logs: Ev[] = [];
   workers.push(db);
   await db.startWorker({
@@ -132,7 +140,7 @@ const erros = (logs: Ev[]) => logs.filter((l) => /error|failed/.test(l.ev));
 describe("worker on the server", () => {
   test("the organizer sends sortear from the front and the worker ends it done", async () => {
     const { logs } = await iniciar();
-    const org = await criarUsuarioIC2(prefixo);
+    const org = await usuario();
     const g = await criarGrupo(org.id);
     await clienteCoreIC2(org, async (core) => {
       const st = createCommandStore({ core, decl: sortear });
@@ -140,10 +148,10 @@ describe("worker on the server", () => {
       st.subscribe((x) => (v = x));
       try {
         await st.send({ grupo: g, rodada: 1 });
+        if (v!.id) comandos.push(v!.id);
         expect(v!.rejected).toBeNull();
         await esperarAte(() => v?.status === "done", 30_000);
         expect(v!.result).toEqual({ pares: 3 });
-        comandos.push(v!.id!);
         expect(v!).toMatchObject({ done: true, failed: false, error: null, phase: null });
       } finally {
         st.destroy();
@@ -152,13 +160,14 @@ describe("worker on the server", () => {
     const { grupos: gs } = await admin.query({ grupos: { $: { where: { id: g } } } });
     expect(gs[0].status).toBe("sorteado");
     expect(await notasDe(comandos.slice(-1))).toHaveLength(3);
+    expect(comandos.length).toBeGreaterThan(0);
     expect(erros(logs)).toEqual([]);
     expect(logs.some((l) => l.ev === "ic.command.done")).toBe(true);
   }, 90_000);
 
   test("fail(code) reaches the front with the declared message, and the released key lets the round be sent again", async () => {
     await iniciar();
-    const org = await criarUsuarioIC2(prefixo);
+    const org = await usuario();
     const g = await criarGrupo(org.id, "encerrado");
     await clienteCoreIC2(org, async (core) => {
       const st = createCommandStore({ core, decl: sortear });
@@ -233,6 +242,28 @@ describe("worker on the server", () => {
     await new Promise((r) => setTimeout(r, 1_000));
     expect(await sorteioRow(s)).toBeUndefined();
     expect(await notasDe([s])).toEqual([]);
+    expect(erros(logs)).toEqual([]);
+  }, 90_000);
+
+  test("ctx.schedule.after to a command with unique writes a row the server accepts", async () => {
+    const { logs } = await iniciar({
+      reabertura: handler(reabrir, {
+        steps: {},
+        async run(ctx, { grupo }) {
+          return ctx.done([ctx.schedule.after("1h", sortear, { grupo, rodada: 7 }, { key: "sorteio" })], null);
+        },
+      }),
+    });
+    const g = await criarGrupo(null);
+    const r = newId();
+    await admin.transact(admin.tx.reaberturas[r].create({ status: "pending", createdAt: Date.now(), attempts: 0 }).link({ grupo: g }));
+    await esperarAte(async () => {
+      const { reaberturas } = await admin.query({ reaberturas: { $: { where: { id: r } } } });
+      return reaberturas[0]?.status === "done";
+    }, 30_000);
+    const { sorteios } = await admin.query({ sorteios: { $: { where: { "grupo.id": g } } } });
+    expect(sorteios).toHaveLength(1);
+    expect(sorteios[0]).toMatchObject({ status: "scheduled", rodada: 7, chave: `${g}:7` });
     expect(erros(logs)).toEqual([]);
   }, 90_000);
 
