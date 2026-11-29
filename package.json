@@ -11,6 +11,7 @@
     "app"
   ],
   "scripts": {
+    "dev": "bun scripts/dev.ts",
     "test": "bun run --sequential --workspaces --if-present test"
   },
   "dependencies": {

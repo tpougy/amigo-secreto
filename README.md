@@ -28,7 +28,7 @@ bun upgrade                        # Bun 1.4.5
 infra/instant/instant-apps.sh      # cria/obtém os apps Instant e grava o .env (ver .env.example)
 bun install
 bun run test                       # todos os pacotes, em série
-cd app && bun --bun svelte-check && bun --bun vite dev
+bun run dev                        # push de schema no app dev + worker + vite (Ctrl+C encerra)
 ```
 
-Há dois apps Instant: `amigo-secreto` (produção) e `amigo-secreto-teste`; os testes só usam o de teste. Atenção: `app/.env.development` aponta para produção, então `vite dev` loga em produção. Deploy, painel, e2e e segredos: `docs/README.md`.
+Há dois apps Instant: `amigo-secreto` (produção) e `amigo-secreto-teste`; os testes só usam o de teste. `bun run dev` usa só o app de desenvolvimento `amigo-secreto-dev` (credenciais `INSTANT_DEV_*`; `SORTEIO_SEGREDO` vem do ambiente; estado do worker em `.dev/`, ignorado pelo git); o login Google pode não estar configurado nele. Deploy, painel, e2e e segredos: `docs/README.md`.
