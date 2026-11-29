@@ -27,6 +27,8 @@
 	import Participantes from '#lib/components/Participantes.svelte';
 	import PainelSorteio from '#lib/components/PainelSorteio.svelte';
 	import VoceTirou from '#lib/components/VoceTirou.svelte';
+	import AvisoSorteio from '#lib/components/AvisoSorteio.svelte';
+	import { mostrarAvisoSorteio } from '#lib/avisoSorteio.js';
 	import ConfiguracoesGrupo from '#lib/components/ConfiguracoesGrupo.svelte';
 	import FormularioPerfil from '#lib/components/FormularioPerfil.svelte';
 	import Capa from '#lib/components/Capa.svelte';
@@ -66,6 +68,11 @@
 	const sorteado = $derived((grupo?.rodadaAtual ?? 0) >= 1 && grupo?.status !== 'aberto');
 	const banner = $derived(
 		souOrganizador && !!grupo && bannerRemovidoAposSorteio(grupo.status, grupo.rodadaAtual, participantes)
+	);
+	// Organizador, grupo sorteado e nada pendente: convite para avisar a turma (faixa no topo).
+	const aviso = $derived(
+		!!grupo &&
+			mostrarAvisoSorteio({ souOrganizador, status: grupo.status, andamento, removidoAposSorteio: banner })
 	);
 	// Meu par da rodada atual (os pares antigos são apagados pelo worker ao refazer).
 	const meuPar = $derived(
@@ -158,6 +165,10 @@
 					<Button class="shrink-0 border-2 font-bold afunda" onclick={irParaRefazer}>Refazer sorteio</Button>
 				{/if}
 			</div>
+		{/if}
+
+		{#if aviso && grupo.codigo}
+			<AvisoSorteio grupoId={grupo.id} codigo={grupo.codigo} titulo={grupo.titulo} rodada={grupo.rodadaAtual} variante="faixa" />
 		{/if}
 
 		{#if encerrado}

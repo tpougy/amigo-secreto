@@ -32,10 +32,26 @@ export function linkConvite(origem: string, codigo: string): string {
   return `${origem}/convite/?c=${encodeURIComponent(codigo)}`;
 }
 
-/** Código contido num QR: uma URL `.../g/<CODIGO>`, `.../convite/?c=<CODIGO>` ou só o código. `null` se não for válido. */
+/**
+ * Link do aviso de sorteio feito: aponta para `sorteio/index.html` (arquivo estático com a prévia
+ * "o sorteio foi feito" para WhatsApp/Teams), que redireciona para `/g/<CODIGO>` como o convite.
+ */
+export function linkSorteio(origem: string, codigo: string): string {
+  return `${origem}/sorteio/?c=${encodeURIComponent(codigo)}`;
+}
+
+/** Texto que acompanha o link do aviso de sorteio (o organizador é quem envia, então leva o nome do grupo). */
+export function textoAvisoSorteio(titulo: string): string {
+  return `O sorteio do amigo secreto "${titulo}" foi feito! Entre para ver quem você tirou 🎁`;
+}
+
+/**
+ * Código contido num QR: uma URL `.../g/<CODIGO>`, `.../convite/?c=<CODIGO>`, `.../sorteio/?c=<CODIGO>`
+ * ou só o código. `null` se não for válido.
+ */
 export function codigoDeQR(texto: string): string | null {
   const t = texto.trim();
-  const m = /\/g\/([^/?#\s]+)/.exec(t) ?? /\/convite\/?\?(?:[^#\s]*&)?c=([^&#\s]+)/.exec(t);
+  const m = /\/g\/([^/?#\s]+)/.exec(t) ?? /\/(?:convite|sorteio)\/?\?(?:[^#\s]*&)?c=([^&#\s]+)/.exec(t);
   return normalizarCodigo(m ? decodeURIComponent(m[1]!) : t);
 }
 

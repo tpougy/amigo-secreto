@@ -26,6 +26,7 @@
 		rodadasNestaAbertura
 	} from '#lib/grupo/regras.js';
 	import ConfirmarAcao from '#lib/components/ConfirmarAcao.svelte';
+	import AvisoSorteio from '#lib/components/AvisoSorteio.svelte';
 	import Restricoes, { type RestricaoLista } from '#lib/components/Restricoes.svelte';
 	import type { ParticipanteLista } from '#lib/components/Participantes.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -47,6 +48,8 @@
 	}: {
 		grupo: {
 			id: string;
+			codigo?: string | null;
+			titulo?: string | null;
 			status: string;
 			rodadaAtual: number;
 			rodadaBase?: number | null;
@@ -218,6 +221,15 @@
 						</p>
 					</div>
 				</div>
+				{#if estado.tipo === 'concluido' && grupo.status === 'sorteado' && !removidoApos && grupo.codigo}
+					<AvisoSorteio
+						grupoId={grupo.id}
+						codigo={grupo.codigo}
+						titulo={grupo.titulo ?? 'Amigo secreto'}
+						rodada={grupo.rodadaAtual}
+						variante="botao"
+					/>
+				{/if}
 			{/if}
 
 			{#if estado.tipo === 'erro'}

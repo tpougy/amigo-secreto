@@ -190,6 +190,64 @@ function convite(): No {
   );
 }
 
+/** Aviso de sorteio feito: mesmo desenho do convite, em âmbar, com dois presentes. */
+function sorteio(): No {
+  return div(
+    {
+      width: 1200,
+      height: 630,
+      background: COR.ambar,
+      color: COR.tinta,
+      fontFamily: "DM Sans",
+      padding: 56,
+      alignItems: "center",
+      gap: 40,
+      position: "relative",
+    },
+    [
+      div({ flexDirection: "column", width: 780, gap: 26 }, [
+        div(
+          {
+            alignSelf: "flex-start",
+            padding: "6px 22px",
+            background: COR.rosa,
+            border: BORDA,
+            borderRadius: 12,
+            boxShadow: sombra(6),
+            fontSize: 30,
+            fontWeight: 900,
+            letterSpacing: 2,
+            transform: "rotate(-3deg)",
+          },
+          "SORTEIO FEITO!",
+        ),
+        div(
+          {
+            padding: "18px 30px 24px",
+            background: COR.branco,
+            border: BORDA,
+            borderRadius: 22,
+            boxShadow: sombra(14),
+            fontSize: 62,
+            fontWeight: 900,
+            letterSpacing: -2,
+            lineHeight: 1.06,
+          },
+          "Já dá para ver quem você tirou!",
+        ),
+        div(
+          { fontSize: 32, fontWeight: 700, lineHeight: 1.25, width: 760, marginTop: 6 },
+          "Entre no grupo para descobrir seu amigo secreto e o que ele gosta de ganhar.",
+        ),
+      ]),
+      div({ width: 260, flexDirection: "column", alignItems: "center", gap: 10 }, [
+        div({ transform: "rotate(8deg)" }, [presente(150, COR.ceu, COR.rosa)]),
+        div({ transform: "rotate(-6deg)", marginLeft: -60 }, [presente(120, COR.limaForte, COR.laranja)]),
+      ]),
+    ],
+  );
+}
+
 /** Stories (1080×1920): o conteúdo da landing, com as faixas de cima e de baixo livres para a interface do app. */
 /**
  * Pontinhos do fundo da landing (`bg-pontos`: 1,2 px a cada 22 px), na escala ~2× da arte.
@@ -382,6 +440,7 @@ mkdirSync(destino, { recursive: true });
 for (const [nome, arvore] of [
   ["site", site()],
   ["convite", convite()],
+  ["sorteio", sorteio()],
 ] as const) {
   await gerar(`${destino}${nome}.png`, arvore, 1200, 630);
 }

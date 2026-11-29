@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codigoDeQR, linkConvite, destinoAoAbrirCodigo, erroDeEntrada } from "./navegacao";
+import { codigoDeQR, linkConvite, linkSorteio, textoAvisoSorteio, destinoAoAbrirCodigo, erroDeEntrada } from "./navegacao";
 
 const g = (status: string) => ({ id: "g1", status });
 
@@ -34,8 +34,19 @@ describe("codigoDeQR", () => {
     expect(codigoDeQR("https://amigo.tpou.gy/convite/?c=KQ7M4P")).toBe("KQ7M4P");
     expect(codigoDeQR("https://amigo.tpou.gy/convite?c=kq7-m4p&x=1")).toBe("KQ7M4P");
     expect(linkConvite("https://amigo.tpou.gy", "KQ7M4P")).toBe("https://amigo.tpou.gy/convite/?c=KQ7M4P");
+    expect(codigoDeQR("https://amigo.tpou.gy/sorteio/?c=KQ7M4P")).toBe("KQ7M4P");
+    expect(codigoDeQR("https://amigo.tpou.gy/sorteio?x=1&c=kq7-m4p")).toBe("KQ7M4P");
     expect(codigoDeQR("https://exemplo.com/")).toBeNull();
     expect(codigoDeQR("KQ0M4P")).toBeNull();
+  });
+});
+
+describe("aviso de sorteio", () => {
+  test("link e texto", () => {
+    expect(linkSorteio("https://amigo.tpou.gy", "KQ7M4P")).toBe("https://amigo.tpou.gy/sorteio/?c=KQ7M4P");
+    expect(textoAvisoSorteio("Firma 2026")).toBe(
+      'O sorteio do amigo secreto "Firma 2026" foi feito! Entre para ver quem você tirou 🎁',
+    );
   });
 });
 
