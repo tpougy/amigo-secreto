@@ -7,7 +7,14 @@
 	import { TEMAS } from '@amigo/dominio';
 	import { db } from '#lib/instant.js';
 	import { usarSessao } from '#lib/sessao.svelte.js';
-	import { consultaGrupo, dataBr, emAndamento, paraDefCampos, reabertoEm } from '#lib/grupo/consultas.js';
+	import {
+		consultaGrupo,
+		dataBr,
+		paraDefCampos,
+		pedidoDe,
+		pedidoEmAndamento,
+		reabertoEm
+	} from '#lib/grupo/consultas.js';
 	import {
 		AVISO_DESFEITO,
 		bannerRemovidoAposSorteio,
@@ -51,7 +58,9 @@
 	const sorteios = $derived(grupo?.sorteios ?? []);
 	const restricoes = $derived(grupo?.restricoes ?? []);
 	const reaberturas = $derived(grupo?.reaberturas ?? []);
-	const andamento = $derived(emAndamento(sorteios));
+	// Último pedido de sorteio do grupo (membros também o veem): em andamento, o par está para mudar.
+	const sorteio = db.useCommand('sorteio', { latest: () => ({ grupo: grupo?.id }) });
+	const andamento = $derived(pedidoEmAndamento(pedidoDe(sorteio, sorteios), grupo?.rodadaAtual ?? 0));
 	const encerrado = $derived(grupo?.status === 'encerrado');
 	// Já houve sorteio e ele vale (reabrir devolve o grupo a `aberto` e apaga os pares).
 	const sorteado = $derived((grupo?.rodadaAtual ?? 0) >= 1 && grupo?.status !== 'aberto');

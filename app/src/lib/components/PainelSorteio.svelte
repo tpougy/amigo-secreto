@@ -1,17 +1,14 @@
 <script lang="ts">
 	// Aba Sorteio do organizador: contagem, data prevista, botão Sortear, status ao vivo do pedido
-	// (pending → running → done/failed) com a fase do worker por Instant Stream, "Tentar de
+	// (pending → running → done/failed) com a fase do worker (`phase` do `useCommand`), "Tentar de
 	// novo", refazer, reabrir o grupo para novos participantes e restrições.
 	// Nunca mostra pares: o organizador só enxerga o próprio (regra `pares.view`).
-	import { reabertura, sorteio } from '@amigo/instant/commands';
-	import { sendCommand } from 'instant-commands/client';
 	import { db } from '#lib/instant.js';
-	import { mensagemDeErro } from '#lib/erros.js';
 	import {
 		dataBr,
 		erroReabertura,
 		estadoPainel,
-		reabrindo as haReaberturaPendente,
+		pedidoDe,
 		reabertoEm,
 		type ReaberturaBruta,
 		type SorteioBruto
@@ -55,7 +52,9 @@
 			rodadaBase?: number | null;
 			dataSorteioPrevista?: string | number | null;
 		};
+		/** Linhas de `sorteios` do grupo: só para o concluído da rodada e a rodada/criação do pedido. */
 		sorteios: SorteioBruto[];
+		/** Linhas de `reaberturas`: a data da última reabertura concluída e a criação do pedido. */
 		reaberturas?: ReaberturaBruta[];
 		participantes: ParticipanteLista[];
 		restricoes: RestricaoLista[];
@@ -63,15 +62,20 @@
 		refazerAberto?: boolean;
 	} = $props();
 
-	const estado = $derived(estadoPainel(grupo.rodadaAtual, sorteios, grupo.rodadaBase, reabertoEm(reaberturas)));
+	// O pedido mais recente do grupo de cada command: estado, fase, erro e recusa do envio.
+	const sorteio = db.useCommand('sorteio', { latest: () => ({ grupo: grupo?.id }) });
+	const reabertura = db.useCommand('reabertura', { latest: () => ({ grupo: grupo?.id }) });
+
+	const pedido = $derived(pedidoDe(sorteio, sorteios));
+	const estado = $derived(estadoPainel(grupo.rodadaAtual, pedido, sorteios, grupo.rodadaBase, reabertoEm(reaberturas)));
 	/** "Rodada N de 3": conta só as rodadas desde a última abertura. */
 	const nesta = $derived(rodadasNestaAbertura(grupo));
 	const ativos = $derived(contarAtivos(participantes));
 	const viram = $derived(contarViram(participantes, grupo.rodadaAtual));
 	const encerrado = $derived(grupo.status === 'encerrado');
 	const removidoApos = $derived(bannerRemovidoAposSorteio(grupo.status, grupo.rodadaAtual, participantes));
-	// Reabertura esperando o worker: a regra recusa sorteios novos até ela terminar.
-	const reabrindo = $derived(haReaberturaPendente(reaberturas));
+	// Reabertura esperando o worker (ou sendo enviada): a regra recusa sorteios novos até ela terminar.
+	const reabrindo = $derived(reabertura.open || reabertura.sending);
 	const conf = $derived.by(() => {
 		if (reabrindo) return { permitido: false as const, motivo: 'Reabrindo…' };
 		return confirmacaoRefazer({
@@ -91,12 +95,11 @@
 	const sorteadoEm = $derived(
 		estado.tipo === 'concluido' ? estado.sorteio?.finishedAt : estado.tipo === 'erro' ? estado.concluido?.finishedAt : null
 	);
-	const erroReabrir = $derived(erroReabertura(grupo.status, reaberturas, sorteadoEm));
+	const erroReabrir = $derived(erroReabertura(grupo.status, pedidoDe(reabertura, reaberturas), sorteadoEm));
 	let reabrirAberto = $state(false);
 	const restricoesEditaveis = $derived(!encerrado && estado.tipo !== 'andamento' && temRodada);
 	const ativosLista = $derived(participantes.filter((p) => !p.removido).map((p) => ({ id: p.id, apelido: p.apelido })));
 
-	let pedindo = $state(false);
 	let erroPedido = $state<string | null>(null);
 	let avisoRefazer = $state<string | null>(null);
 	let confirmarAberto = $state(false);
@@ -115,91 +118,41 @@
 		confirmarAberto = true;
 	}
 
-	function mensagemPedido(e: unknown): string {
-		const tipo = (e as { body?: { type?: string } })?.body?.type;
-		if (tipo === 'rate-limited') return 'Muitos pedidos de sorteio em pouco tempo. Tente de novo mais tarde.';
-		if (tipo === 'record-not-unique') return 'Já existe um pedido de sorteio para esta rodada.';
-		return mensagemDeErro(e);
-	}
-
-	/** Cria o pedido da próxima rodada (`rodadaAtual + 1`). O worker faz o resto. */
-	async function pedirSorteio() {
-		const rodada = grupo.rodadaAtual + 1;
-		await sendCommand(db.core, sorteio, { rodada, chave: `${grupo.id}:${rodada}`, grupo: grupo.id });
+	/**
+	 * Pede a próxima rodada (`rodadaAtual + 1`); o worker faz o resto. O envio nunca lança: a recusa
+	 * (rodada já pedida, limite de pedidos, sem conexão...) volta em `sorteio.rejected`, com a mensagem
+	 * da declaração. Devolve essa mensagem, ou `null` se o servidor aceitou o pedido.
+	 */
+	async function pedirSorteio(): Promise<string | null> {
+		await sorteio({ grupo: grupo.id, rodada: grupo.rodadaAtual + 1 });
+		return sorteio.rejected?.message ?? null;
 	}
 
 	async function sortear() {
-		if (pedindo) return;
-		pedindo = true;
+		if (!sorteio.canSend) return;
 		erroPedido = null;
-		try {
-			await pedirSorteio();
-		} catch (e) {
-			erroPedido = mensagemPedido(e);
-		} finally {
-			pedindo = false;
-		}
+		erroPedido = await pedirSorteio();
 	}
 
 	/** Pede a reabertura; o worker apaga os pares e devolve o grupo para `aberto`. */
 	async function reabrir() {
-		try {
-			await sendCommand(db.core, reabertura, { grupo: grupo.id });
-		} catch (e) {
-			const tipo = (e as { body?: { type?: string } })?.body?.type;
-			if (tipo === 'rate-limited') throw new Error('Muitos pedidos de reabertura em pouco tempo. Tente de novo mais tarde.');
-			throw new Error(mensagemDeErro(e));
-		}
+		await reabertura({ grupo: grupo.id });
+		if (reabertura.rejected) throw new Error(reabertura.rejected.message);
 	}
 
 	async function refazer() {
-		try {
-			await pedirSorteio();
-		} catch (e) {
-			throw new Error(mensagemPedido(e));
-		}
+		const recusa = await pedirSorteio();
+		if (recusa) throw new Error(recusa);
 	}
 
-	// Fase do worker pelo stream `sorteio-<id>` (embaralhando → sorteando → pronto | erro). É só um
-	// detalhe a mais: sem stream (ou se ele falhar), a fase sai do `status` do sorteio.
-	const idEmAndamento = $derived(estado.tipo === 'andamento' ? estado.sorteio.id : null);
-	let faseStream = $state<string | null>(null);
-	$effect(() => {
-		const sorteioId = idEmAndamento;
-		faseStream = null;
-		if (!sorteioId) return;
-		let ativo = true;
-		let leitor: ReadableStreamDefaultReader<string> | null = null;
-		(async () => {
-			// O stream só existe quando o worker começa: se a leitura falhar, tenta mais algumas vezes.
-			for (let tentativa = 0; ativo && tentativa < 5; tentativa++) {
-				try {
-					leitor = db.streams.createReadStream({ clientId: `sorteio-${sorteioId}` }).getReader();
-					let texto = '';
-					for (;;) {
-						const { value, done } = await leitor.read();
-						if (done || !ativo) return;
-						texto += value;
-						const linhas = texto.split('\n').filter(Boolean);
-						if (linhas.length) faseStream = linhas[linhas.length - 1]!;
-					}
-				} catch {
-					await new Promise((r) => setTimeout(r, 400));
-				}
-			}
-		})();
-		return () => {
-			ativo = false;
-			leitor?.cancel().catch(() => {});
-		};
-	});
+	// Fase do worker (embaralhando → sorteando), gravada no pedido. Em sorteios rápidos quase não aparece.
 	const nomeFase: Record<string, string> = {
 		embaralhando: 'Embaralhando os nomes...',
 		sorteando: 'Sorteando os pares...',
 		pronto: 'Pronto!',
 		erro: 'Algo deu errado.'
 	};
-	const fasePorStatus: Record<string, string> = { pending: 'Na fila do servidor...', running: 'Sorteando...' };
+	const fase = $derived(sorteio.phase ? (nomeFase[sorteio.phase] ?? null) : null);
 
 	const passos = ['pending', 'running', 'done'] as const;
 	const nomePasso: Record<string, string> = { pending: 'Na fila', running: 'Sorteando', done: 'Pronto' };
@@ -223,7 +176,7 @@
 
 	<section class="flex flex-col gap-3 rounded-xl border-2 bg-card p-4 shadow-md" aria-live="polite" data-testid="painel-sorteio">
 		{#if estado.tipo === 'andamento'}
-			{@const atual = estado.sorteio.status}
+			{@const atual = estado.pedido.status}
 			<h3 class="text-lg font-black">
 				{nesta === 0 ? 'Sorteando...' : `Refazendo o sorteio (rodada ${nesta + 1})...`}
 			</h3>
@@ -243,9 +196,9 @@
 					</li>
 				{/each}
 			</ol>
-			<p class="font-bold" data-testid="fase-sorteio" data-fonte={faseStream ? 'stream' : 'status'}>
-				{(faseStream && nomeFase[faseStream]) ?? fasePorStatus[atual] ?? ''}
-			</p>
+			{#if fase}
+				<p class="font-bold" data-testid="fase-sorteio" data-fase={sorteio.phase}>{fase}</p>
+			{/if}
 			<p class="text-sm text-muted-foreground">Pode fechar a página: o sorteio continua no servidor.</p>
 		{:else}
 			{#if estado.tipo === 'concluido' || (estado.tipo === 'erro' && estado.concluido)}
@@ -271,7 +224,7 @@
 					<TriangleAlertIcon class="mt-0.5 shrink-0 text-destructive" />
 					<div class="flex flex-col gap-2">
 						<p class="font-bold" data-testid="erro-sorteio">
-							O sorteio da rodada {nesta + 1} falhou: {estado.sorteio.error ?? 'erro desconhecido'}
+							O sorteio da rodada {nesta + 1} falhou: {estado.pedido.erro ?? 'erro desconhecido'}
 						</p>
 						{#if encerrado}
 							<p class="text-sm">O grupo está encerrado.</p>
@@ -289,11 +242,11 @@
 						{:else if temRodada}
 							<Button
 								class="self-start border-2 font-bold afunda"
-								disabled={!!motivoSortear || pedindo}
+								disabled={!!motivoSortear || !sorteio.canSend}
 								onclick={sortear}
 								data-testid="tentar-de-novo"
 							>
-								{#if pedindo}<LoaderIcon class="animate-spin" />{:else}<RotateCcwIcon />{/if}
+								{#if sorteio.sending}<LoaderIcon class="animate-spin" />{:else}<RotateCcwIcon />{/if}
 								Tentar de novo
 							</Button>
 							{#if motivoSortear}<p class="text-sm font-bold" data-testid="motivo-tentar">{motivoSortear}</p>{/if}
@@ -323,11 +276,11 @@
 					<Button
 						size="lg"
 						class="self-start border-2 text-base font-black afunda"
-						disabled={!!motivoSortear || pedindo}
+						disabled={!!motivoSortear || !sorteio.canSend}
 						onclick={sortear}
 						data-testid="botao-sortear"
 					>
-						{#if pedindo}<LoaderIcon class="animate-spin" />{:else}<ShuffleIcon />{/if}
+						{#if sorteio.sending}<LoaderIcon class="animate-spin" />{:else}<ShuffleIcon />{/if}
 						Sortear
 					</Button>
 					{#if motivoSortear}<p class="text-sm font-bold" data-testid="motivo-sortear">{motivoSortear}</p>{/if}

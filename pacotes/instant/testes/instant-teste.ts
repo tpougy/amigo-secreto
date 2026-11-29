@@ -2,7 +2,8 @@
 // Credenciais vêm do .env da raiz: o Bun o carrega sozinho quando roda da raiz
 // (`bun test pacotes/instant/testes/...`); o script `test` deste pacote passa `--env-file=../../.env`.
 import { id, init } from "@instantdb/admin";
-import { init as initCliente } from "@instantdb/core";
+// `init` do instant-commands/core: o cliente do @instantdb/core mais `commandStore` (o store do `useCommand`).
+import { init as initCliente } from "instant-commands/core";
 import { sendCommand } from "instant-commands/client";
 import schema from "../schema";
 import { reabertura } from "../commands";
@@ -216,8 +217,8 @@ export function tipoErro(e: unknown): string | undefined {
 export type Cliente = ReturnType<typeof initCliente<typeof schema>>;
 
 /**
- * Roda `fn` com o SDK cliente (`@instantdb/core`), logado como o usuário: o mesmo caminho do
- * navegador (regras, upload de arquivo, streams). O core só liga fora do navegador se achar um
+ * Roda `fn` com o SDK cliente (`@instantdb/core`, com o `commandStore` do instant-commands), logado
+ * como o usuário: o mesmo caminho do navegador (regras, upload de arquivo, streams, commands). O core só liga fora do navegador se achar um
  * `window`; o storage é em memória e a rede é sempre "online". Tudo é desfeito ao final.
  */
 export async function comoCliente<T>(u: Usuario, fn: (db: Cliente) => Promise<T>): Promise<T> {

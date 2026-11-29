@@ -56,27 +56,62 @@ export type SorteioBruto = {
   id: string;
   status: string;
   rodada: number;
-  error?: string | null;
   createdAt: string | number;
   finishedAt?: string | number | null;
 };
 
+/**
+ * O pedido acompanhado pelo `useCommand` (`latest` do grupo): `status` e `erro` vêm da view (estado
+ * do servidor, com a mensagem da declaração); `rodada` e `createdAt`, que não mudam, da linha com o
+ * mesmo id na consulta da página (ausentes enquanto a linha não chega).
+ */
+export type Pedido = {
+  id: string;
+  status: string;
+  erro: string | null;
+  rodada?: number;
+  createdAt?: string | number | null;
+};
+
+type VistaComando = { id: string | null; status: string | null; error: { message: string } | null };
+
+/** O `Pedido` de uma view do `useCommand`, completado pela linha da consulta (`null`: nada acompanhado). */
+export function pedidoDe(
+  vista: VistaComando,
+  linhas: { id: string; rodada?: number; createdAt?: string | number | null }[],
+): Pedido | null {
+  if (!vista.id || !vista.status) return null;
+  const linha = linhas.find((l) => l.id === vista.id);
+  return {
+    id: vista.id,
+    status: vista.status,
+    erro: vista.error?.message ?? null,
+    rodada: linha?.rodada,
+    createdAt: linha?.createdAt,
+  };
+}
+
+/**
+ * O sorteio pedido ainda não vale: `pending`/`running`, ou `done` antes de o grupo chegar à rodada
+ * dele (a view e a consulta do grupo são entregues separadamente; sem isso o Sortear piscaria).
+ */
+export function pedidoEmAndamento(pedido: Pedido | null, rodadaAtual: number): boolean {
+  if (!pedido) return false;
+  if (pedido.status === "pending" || pedido.status === "running") return true;
+  return pedido.status === "done" && pedido.rodada != null && pedido.rodada > rodadaAtual;
+}
+
 export type EstadoPainel =
   /** Nenhum sorteio concluído e nada em andamento nem com erro. */
   | { tipo: "nunca" }
-  /** Pedido `pending` ou `running`. */
-  | { tipo: "andamento"; sorteio: SorteioBruto }
+  /** Pedido em andamento (`pedidoEmAndamento`). */
+  | { tipo: "andamento"; pedido: Pedido }
   /** O último pedido (rodada ainda não concluída) falhou. */
-  | { tipo: "erro"; sorteio: SorteioBruto; concluido: SorteioBruto | null }
-  /** Rodada atual concluída (o último pedido deu certo). */
+  | { tipo: "erro"; pedido: Pedido; concluido: SorteioBruto | null }
+  /** Rodada atual concluída. */
   | { tipo: "concluido"; sorteio: SorteioBruto | null };
 
 const ms = (d: string | number | null | undefined) => (d == null ? 0 : new Date(d).getTime());
-
-/** O pedido mais recente (por criação). */
-export function ultimoSorteio(sorteios: SorteioBruto[]): SorteioBruto | null {
-  return [...sorteios].sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0] ?? null;
-}
 
 /** O sorteio concluído da rodada atual (o que vale agora). */
 export function sorteioVigente(sorteios: SorteioBruto[], rodadaAtual: number): SorteioBruto | null {
@@ -85,33 +120,31 @@ export function sorteioVigente(sorteios: SorteioBruto[], rodadaAtual: number): S
 }
 
 /**
- * Estado do painel do organizador. Depois de reabrir (`rodadaAtual == rodadaBase`), os pares foram
- * apagados: o sorteio concluído da rodada atual não vale mais e o painel volta a "nunca". Um pedido
- * com `failed` criado antes da última reabertura concluída (`reabertoEm`) também não interessa mais.
+ * Estado do painel do organizador, a partir do último pedido (`pedido`, do `useCommand`) e das linhas
+ * de `sorteios` (para achar o concluído da rodada atual). Depois de reabrir (`rodadaAtual ==
+ * rodadaBase`), os pares foram apagados: o sorteio concluído da rodada atual não vale mais e o painel
+ * volta a "nunca". Um pedido `failed` criado antes da última reabertura concluída (`reabertoEm`)
+ * também não interessa mais.
  */
 export function estadoPainel(
   rodadaAtual: number,
+  pedido: Pedido | null,
   sorteios: SorteioBruto[],
   rodadaBase?: number | null,
   reabertoEm?: string | number | null,
 ): EstadoPainel {
-  const ultimo = ultimoSorteio(sorteios);
   const sorteouNestaAbertura = rodadaAtual > (rodadaBase ?? 0);
   const vigente = sorteouNestaAbertura ? sorteioVigente(sorteios, rodadaAtual) : null;
-  if (ultimo && (ultimo.status === "pending" || ultimo.status === "running")) {
-    return { tipo: "andamento", sorteio: ultimo };
-  }
-  if (ultimo && ultimo.status === "failed" && ultimo.rodada > rodadaAtual && ms(ultimo.createdAt) >= ms(reabertoEm)) {
-    return { tipo: "erro", sorteio: ultimo, concluido: vigente };
+  if (pedido && pedidoEmAndamento(pedido, rodadaAtual)) return { tipo: "andamento", pedido };
+  if (
+    pedido?.status === "failed" &&
+    (pedido.rodada ?? Infinity) > rodadaAtual &&
+    ms(pedido.createdAt) >= ms(reabertoEm)
+  ) {
+    return { tipo: "erro", pedido, concluido: vigente };
   }
   if (sorteouNestaAbertura) return { tipo: "concluido", sorteio: vigente };
   return { tipo: "nunca" };
-}
-
-/** Há um pedido de sorteio em andamento (a página avisa que o par pode mudar). */
-export function emAndamento(sorteios: SorteioBruto[]): boolean {
-  const u = ultimoSorteio(sorteios);
-  return !!u && (u.status === "pending" || u.status === "running");
 }
 
 export type RespostaBruta = { valor: unknown; campo?: { id: string } | null };
@@ -140,7 +173,7 @@ export function dataBr(d: string | number | null | undefined): string | null {
 /** `Date`/ISO do Instant → `YYYY-MM-DD` (para `<input type="date">`), no fuso de São Paulo. */
 export const paraInputData = (d: string | number | null | undefined): string => isoParaDia(d);
 
-export type ReaberturaBruta = { id: string; status: string; error?: string | null; createdAt: string | number };
+export type ReaberturaBruta = { id: string; status: string; createdAt: string | number };
 
 /** Quando foi pedida a última reabertura concluída (`null` se o grupo nunca foi reaberto). */
 export function reabertoEm(reaberturas: ReaberturaBruta[]): string | number | null {
@@ -148,30 +181,16 @@ export function reabertoEm(reaberturas: ReaberturaBruta[]): string | number | nu
   return concluidas.sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0]?.createdAt ?? null;
 }
 
-/** Há um pedido de reabertura esperando o worker ou em execução (Sortear, Refazer e Reabrir ficam desabilitados). */
-export function reabrindo(reaberturas: ReaberturaBruta[]): boolean {
-  return reaberturas.some((r) => r.status === "pending" || r.status === "running");
-}
-
 /**
- * Erro da última reabertura, para mostrar no painel. Só vale com o grupo `sorteado` e se a reabertura
- * foi pedida depois do sorteio vigente (`sorteadoEm`): um erro de clique duplo ("O grupo não está
- * sorteado") de antes de um novo sorteio não interessa mais.
+ * Erro da última reabertura (o pedido do `useCommand`), para mostrar no painel. Só vale com o grupo
+ * `sorteado` e se a reabertura foi pedida depois do sorteio vigente (`sorteadoEm`): um erro de clique
+ * duplo ("O grupo não está sorteado") de antes de um novo sorteio não interessa mais.
  */
 export function erroReabertura(
   status: string,
-  reaberturas: ReaberturaBruta[],
+  pedido: Pedido | null,
   sorteadoEm?: string | number | null,
 ): string | null {
-  if (status !== "sorteado") return null;
-  const ultima = [...reaberturas].sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0];
-  if (ultima?.status !== "failed" || ms(ultima.createdAt) < ms(sorteadoEm)) return null;
-  return ultima.error ?? "erro desconhecido";
+  if (status !== "sorteado" || pedido?.status !== "failed" || ms(pedido.createdAt) < ms(sorteadoEm)) return null;
+  return pedido.erro ?? "erro desconhecido";
 }
-
-export const rotuloStatusSorteio: Record<string, string> = {
-  pending: "Na fila",
-  running: "Sorteando",
-  done: "Concluído",
-  failed: "Erro",
-};

@@ -12,6 +12,13 @@ import { z } from "zod";
 import { command, schema as defineSchema, semCommandAberto } from "instant-commands/schema";
 import type { ValorResposta } from "@amigo/dominio";
 
+// Recusas do envio (antes de existir o pedido) comuns aos três commands; o front mostra a mensagem.
+const RECUSAS = {
+  offline: "Sem conexão. Tente de novo quando voltar a internet.",
+  denied: "Você não tem permissão para fazer isso agora.",
+  invalid: "Pedido inválido. Recarregue a página e tente de novo.",
+};
+
 // Pedidos de sorteio e de reabertura: 5 por hora por usuário (cobra também os negados).
 const CINCO_POR_HORA = {
   limits: [{ capacity: 5, refill: { amount: 5, period: "1 hour", type: "greedy" as const } }],
@@ -68,6 +75,7 @@ export const sorteio = command({
     RESTRICOES_IMPOSSIVEIS: "As restrições tornam o sorteio impossível",
   },
   rejected: {
+    ...RECUSAS,
     duplicate: "Já existe um pedido de sorteio para esta rodada.",
     rateLimited: "Muitos pedidos de sorteio em pouco tempo. Tente de novo mais tarde.",
   },
@@ -106,6 +114,7 @@ export const reabertura = command({
     SORTEIO_EM_ANDAMENTO: "Há um sorteio em andamento",
   },
   rejected: {
+    ...RECUSAS,
     rateLimited: "Muitos pedidos de reabertura em pouco tempo. Tente de novo mais tarde.",
   },
   defaultErrorMessage: "Não foi possível reabrir o grupo. Tente de novo.",
@@ -132,6 +141,7 @@ export const exclusaoConta = command({
     apagadas: z.number().int(),
     grupos: z.number().int(),
   }),
+  rejected: RECUSAS,
   defaultErrorMessage: "Não foi possível apagar a conta.",
   maxQueueAge: null,
 });
