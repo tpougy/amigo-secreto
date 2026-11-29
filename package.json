@@ -5,12 +5,12 @@
   "workspaces": [
     "pacotes/*",
     "scripts/seed",
-    "infra/painel",
     "worker",
     "mcp",
     "app"
   ],
   "scripts": {
+    "dev": "bun scripts/dev.ts",
     "test": "bun run --sequential --workspaces --if-present test"
   },
   "dependencies": {

@@ -3,8 +3,6 @@
 	// Apagar cria um `pedidosExclusao`; o worker (handler `exclusao-conta`) faz o resto, como admin,
 	// porque o cliente não pode apagar `$users`.
 	import { goto } from '$app/navigation';
-	import { exclusaoConta } from '@amigo/instant/commands';
-	import { sendCommand } from 'instant-commands/client';
 	import { db } from '#lib/instant.js';
 	import { sairPara, usarSessao } from '#lib/sessao.svelte.js';
 	import {
@@ -32,6 +30,9 @@
 	const dados = $derived((consulta.data?.$users?.[0] ?? null) as DadosExportacao | null);
 	const resumo = $derived(dados ? resumoPlano(planoApagarConta(dadosParaPlano(dados))) : null);
 
+	// Pedido de exclusão (command `exclusao-conta`): o envio nunca lança, a recusa vem em `rejected`.
+	const exclusao = db.useCommand('exclusao-conta');
+
 	let erroExportar = $state<string | null>(null);
 	let confirmarApagar = $state(false);
 
@@ -57,10 +58,13 @@
 	async function apagarConta() {
 		const uid = sessao.usuario?.id;
 		if (!uid) return;
-		const pedidoId = await sendCommand(db.core, exclusaoConta, { usuario: uid });
-		// Confirma no servidor antes de sair: o signOut descartaria uma transação ainda na fila.
-		const r = await db.queryOnce({ pedidosExclusao: { $: { where: { id: pedidoId } } } });
-		if (!r.data.pedidosExclusao.length) throw new Error('Não deu para registrar o pedido. Tente de novo.');
+		await exclusao({ usuario: uid });
+		if (exclusao.rejected) throw new Error(exclusao.rejected.message);
+		// Só sai com o pedido confirmado pelo servidor: o signOut descartaria uma transação ainda na
+		// fila (sem conexão, o envio é recusado com `offline` em vez de ficar na fila).
+		if (exclusao.sending || !exclusao.id || !exclusao.status) {
+			throw new Error('Não deu para registrar o pedido. Tente de novo.');
+		}
 		toast.success('Pedido recebido: sua conta será apagada em instantes.');
 		await sairPara('/', goto);
 	}

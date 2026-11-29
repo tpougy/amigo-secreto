@@ -1,20 +1,15 @@
-// Processo principal do worker: OpenWorkflow (SQLite) + runner do instant-commands (assinatura).
-// Env: SORTEIO_SEGREDO, INSTANT_APP_ID, INSTANT_ADMIN_TOKEN, INSTANT_API_URI, OW_DB (/data/ow.db),
-// OW_CONCORRENCIA (2).
-import { init } from "@instantdb/admin";
-import { OpenWorkflow } from "openworkflow";
-import { BackendSqlite } from "openworkflow/sqlite";
+// Processo principal do worker: o motor da instant-commands v2 (commands por assinatura do Instant,
+// estado durável no próprio Instant) com os três handlers e os crons (dois do app e o `ic-history-cleanup` embutido).
+// Env: SORTEIO_SEGREDO, INSTANT_APP_ID, INSTANT_ADMIN_TOKEN, INSTANT_API_URI. Em produção,
+// NODE_ENV=production (fora dela o motor reexecuta cada `run` duas vezes, para checar determinismo).
+import { init } from "instant-commands/admin";
 import schema from "@amigo/instant";
+import { estatisticas, reprocessarExclusoes } from "./crons";
+import { exclusaoConta } from "./handlers/exclusaoConta";
+import { reabertura } from "./handlers/reabertura";
+import { sorteio } from "./handlers/sorteio";
 import { log } from "./nucleo/log";
-import { camposDoEvento } from "./nucleo/logEvento";
 import { validarSegredo } from "./nucleo/seed";
-import { createRunner } from "./commands";
-import { criarExclusaoContaHandler } from "./handlers/exclusaoConta";
-import { criarReaberturaHandler } from "./handlers/reabertura";
-import { aoFalharSorteio, criarSorteioHandler } from "./handlers/sorteio";
-import { reprocessarExclusoes } from "./schedules/reprocessarExclusoes";
-import { definirLimpeza } from "./workflows/limparHistorico";
-import { definirEstatisticas } from "./workflows/estatisticas";
 
 function exigir(nome: string): string {
   const v = process.env[nome];
@@ -41,54 +36,25 @@ const db = init({
   apiURI: exigir("INSTANT_API_URI"),
   schema,
 });
-const concorrencia = Number(process.env.OW_CONCORRENCIA ?? "2") || 2;
 
-const owDb = process.env.OW_DB ?? "/data/ow.db";
-const backend = BackendSqlite.connect(owDb);
-const ow = new OpenWorkflow({ backend });
-// Workflows simples (sem command): registrados no `ow` antes de `runner.start()`, que sobe o worker.
-await definirLimpeza(ow, owDb); // runs encerrados há mais de 30 dias, todo dia às 05:00
-await definirEstatisticas(ow, db); // contador público da landing: de hora em hora e uma vez agora
+db.handle(sorteio({ segredo }));
+db.handle(reabertura);
+db.handle(exclusaoConta);
+db.cron(estatisticas); // contador público da landing: de hora em hora e uma vez agora
+db.cron(reprocessarExclusoes); // pedidos de exclusão `failed`, todo dia às 04:00
 
-const runner = createRunner({
-  ow,
-  db,
-  handlers: [criarSorteioHandler({ segredo }), criarReaberturaHandler(), criarExclusaoContaHandler()],
-  schedules: [reprocessarExclusoes],
-  trigger: { type: "subscription" },
-  concurrency: concorrencia,
-  onEvent: (e) => {
-    log(`ic.${e.type}`, camposDoEvento(e));
-    if (e.type !== "command.failed") return;
-    if (e.command === "sorteio" && e.commandId) {
-      // Fase `erro` no stream de progresso. Best effort: nunca lança.
-      try {
-        aoFalharSorteio(db, e.commandId);
-      } catch (err) {
-        log("sorteio.stream_erro_falhou", { sorteioId: e.commandId, motivo: (err as Error).name });
-      }
-    } else if (e.command === "exclusao-conta") {
-      log("exclusao.falhou", { pedidoId: e.commandId ?? "" });
-    }
-  },
-});
-await runner.start();
-log("worker.iniciado", { concorrencia, pid: process.pid });
-
-let parando = false;
-async function parar(sinal: string) {
-  if (parando) return;
-  parando = true;
-  log("worker.parando", { sinal });
-  try {
-    await runner.stop();
-    log("worker.parado", {});
-  } catch (e) {
-    // Só a classe do erro (contrato de nucleo/log.ts: nada de texto cru).
-    log("worker.erro_ao_parar", { erroClasse: e instanceof Error ? e.constructor.name : "desconhecido" });
-  } finally {
-    process.exit(0);
+/** Eventos do motor no formato do `log` do worker. O motor só manda ids, contagens, códigos e classes. */
+function logMotor(evento: string, campos: Record<string, unknown>) {
+  const dados: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(campos)) {
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") dados[k] = v;
+    else if (Array.isArray(v)) dados[k] = v.join(",");
   }
+  log(evento, dados);
 }
-process.on("SIGTERM", () => void parar("SIGTERM"));
-process.on("SIGINT", () => void parar("SIGINT"));
+
+// SIGTERM/SIGINT: o motor para de pegar trabalho, espera os commands em curso e sai com 0.
+// `history`: limpeza embutida de icRuns encerrados e icSteps com mais de 30 dias, todo dia às 05:00
+// (depois dos backups e da imagem da VPS), no fuso de São Paulo.
+await db.startWorker({ log: logMotor, history: { timezone: "America/Sao_Paulo" } });
+log("worker.iniciado", { pid: process.pid });

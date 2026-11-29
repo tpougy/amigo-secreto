@@ -15,12 +15,3 @@ export class CommandResultError extends Error {
     this.issues = issues;
   }
 }
-
-export class CommandInputError extends Error {
-  readonly problems: string[];
-  constructor(problems: string[]) {
-    super(`Invalid command input:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
-    this.name = "CommandInputError";
-    this.problems = problems;
-  }
-}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provisiona na VPS os apps Dokku `amigo-worker` e `amigo-painel` (volume `amigo-workflows`) e
+# Provisiona na VPS os apps Dokku `amigo-worker` (volume `amigo-workflows`) e
 # `amigo-mcp` (volume `amigo-mcp-data`, domínio amigo-mcp.app.tpou.gy com Let's Encrypt).
 # Idempotente: cada passo confere o estado antes de mudar; a última linha diz quantas mudanças houve.
 # Segredos (app_id/admin_token do Instant de produção) são lidos na própria VPS de
@@ -15,6 +15,9 @@ HOST=vps-mercurio
 ssh "$HOST" 'bash -s' <<'REMOTO'
 set -euo pipefail
 
+# Volume do SQLite do OpenWorkflow (worker v1). O worker v2 não o usa (estado no Instant), mas ele
+# fica montado até 30 dias depois do corte para a v2 (corte feito em 2026-11-28 → desmontar a
+# partir de 2026-12-28), como cópia de segurança do histórico.
 VOL=amigo-workflows
 UID_BUN=1000:1000 # usuário `bun` da imagem oven/bun
 MUDANCAS=0
@@ -84,17 +87,18 @@ app_base() {
 }
 
 volume "$VOL"
-for APP in amigo-worker amigo-painel; do
-  echo "== $APP"
-  case $APP in amigo-painel) dir=infra/painel ;; *) dir=${APP#amigo-} ;; esac
-  app_base "$APP" "$dir" "$VOL"
-  if [ "$(rep proxy "$APP" proxy-enabled)" = false ]; then ok "proxy desligado"; else
-    dokku proxy:disable "$APP" >/dev/null
-    mudou "proxy:disable"
-  fi
-done
-
 echo "== amigo-worker (processo worker, sem web)"
+app_base amigo-worker worker "$VOL"
+if [ "$(rep proxy amigo-worker proxy-enabled)" = false ]; then ok "proxy desligado"; else
+  dokku proxy:disable amigo-worker >/dev/null
+  mudou "proxy:disable"
+fi
+# Um worker por vez: sem checks, o container antigo para antes de o novo subir (o lock `icWorker`
+# do motor é só otimização; ver pacotes/instant-commands/README.md, "Operating the worker").
+if [ "$(rep checks amigo-worker checks-disabled-list)" = _all_ ]; then ok "checks desligados"; else
+  dokku checks:disable amigo-worker >/dev/null
+  mudou "checks:disable"
+fi
 if [ "$(rep ps amigo-worker ps-procfile-path)" = worker/Procfile ]; then ok "procfile-path"; else
   dokku ps:set amigo-worker procfile-path worker/Procfile >/dev/null
   mudou "ps:set procfile-path worker/Procfile"
@@ -111,7 +115,7 @@ if [ "$ESCALA" = "web=0 worker=1" ]; then ok "escala web=0 worker=1"; else
   dokku ps:scale --skip-deploy amigo-worker web=0 worker=1 >/dev/null
   mudou "ps:scale web=0 worker=1 (antes: ${ESCALA:-vazio})"
 fi
-cfg amigo-worker INSTANT_API_URI=https://instant.tpou.gy DO_NOT_TRACK=1 OW_DB=/data/ow.db
+cfg amigo-worker INSTANT_API_URI=https://instant.tpou.gy DO_NOT_TRACK=1
 # Segredos: lidos aqui, na VPS, e comparados/gravados sem ecoar valores.
 SEGREDOS=/root/instant-apps/amigo-secreto.env
 app_id=$(grep -m1 '^app_id=' "$SEGREDOS" | cut -d= -f2-)
@@ -125,26 +129,6 @@ if [ -n "$(dokku config:get amigo-worker SORTEIO_SEGREDO 2>/dev/null || true)" ]
   dokku config:set --no-restart amigo-worker "SORTEIO_SEGREDO=$(openssl rand -hex 32)" >/dev/null
   mudou "amigo-worker config:set SORTEIO_SEGREDO (novo)"
 fi
-
-echo "== amigo-painel (127.0.0.1:3999, só por túnel)"
-PORTA="-p 127.0.0.1:3999:3999"
-if rep docker-options amigo-painel docker-options-deploy | grep -qF -- "$PORTA"; then ok "docker-options $PORTA"; else
-  dokku docker-options:add amigo-painel deploy "$PORTA" >/dev/null
-  mudou "docker-options:add deploy $PORTA"
-fi
-# O Dokku injeta PORT = porta do container no mapa de portas (detectado: 5000), por cima do
-# config:set PORT. Fixar o mapa em 3999 faz o PORT injetado ser 3999. Sem proxy, nada é publicado
-# por causa do mapa; a única publicação é o -p 127.0.0.1 acima.
-if [ "$(rep ports amigo-painel ports-map)" = http:3999:3999 ]; then ok "ports http:3999:3999"; else
-  dokku ports:set amigo-painel http:3999:3999 >/dev/null
-  mudou "ports:set http:3999:3999"
-fi
-# A porta fixa no host impede o container novo de subir com o antigo vivo: sem zero-downtime.
-if [ "$(rep checks amigo-painel checks-disabled-list)" = _all_ ]; then ok "checks desligados"; else
-  dokku checks:disable amigo-painel >/dev/null
-  mudou "checks:disable"
-fi
-cfg amigo-painel PORT=3999 DO_NOT_TRACK=1 OW_DB=/data/ow.db
 
 MCP=amigo-mcp
 MCP_DOMINIO=amigo-mcp.app.tpou.gy

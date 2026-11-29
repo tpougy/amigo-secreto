@@ -1,15 +1,15 @@
 // Regras geradas por `mergePerms` para os três commands (sorteio, reabertura, exclusão de conta):
 // estados `running`, imutabilidade do status, links de pares e exclusão. Roda contra o app de
-// TESTE (amigo-secreto-teste). Ver pacotes/instant/commands.ts e perms.ts.
+// TESTE (amigo-secreto-teste). Ver pacotes/instant/schema.ts e perms.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
-import { sendCommand } from "instant-commands/client";
-import { exclusaoConta, reabertura, sorteio } from "../commands";
+import { exclusaoConta, reabertura, sorteio } from "../schema";
 import {
   adminTeste,
   criarGrupoTeste,
   criarUsuario,
   entrar,
+  enviar,
   erroDe,
   limparTudo,
   novoPrefixo,
@@ -64,9 +64,9 @@ describe("pedidos abertos (pending ou running)", () => {
   test("sorteio negado com reabertura running", async () => {
     const g = await grupoCom(true);
     const O = g.O;
-    const r = await sendCommand(O.db, reabertura, { grupo: g.grupoId });
+    const r = await enviar(O.db, reabertura, { grupo: g.grupoId });
     await marcar("reaberturas", r, "running");
-    const pedir = () => sendCommand(O.db, sorteio, { rodada: 2, chave: `${g.grupoId}:2`, grupo: g.grupoId });
+    const pedir = () => enviar(O.db, sorteio, { rodada: 2, grupo: g.grupoId });
     await negado(pedir());
     // Controle: com a reabertura terminada, o mesmo pedido passa.
     await marcar("reaberturas", r, "done");
@@ -76,18 +76,18 @@ describe("pedidos abertos (pending ou running)", () => {
   test("reabertura negada com sorteio running", async () => {
     const g = await grupoCom(false);
     const O = g.O;
-    const s = await sendCommand(O.db, sorteio, { rodada: 1, chave: `${g.grupoId}:1`, grupo: g.grupoId });
+    const s = await enviar(O.db, sorteio, { rodada: 1, grupo: g.grupoId });
     await marcar("sorteios", s, "running");
     await admin.transact(admin.tx.grupos[g.grupoId]!.update({ status: "sorteado", rodadaAtual: 0 }));
-    await negado(sendCommand(O.db, reabertura, { grupo: g.grupoId }));
+    await negado(enviar(O.db, reabertura, { grupo: g.grupoId }));
     // Controle: com o sorteio terminado, a reabertura passa.
     await marcar("sorteios", s, "done");
-    await sendCommand(O.db, reabertura, { grupo: g.grupoId });
+    await enviar(O.db, reabertura, { grupo: g.grupoId });
   });
 
   test("entrada de participante negada com sorteio running", async () => {
     const g = await grupoCom(false);
-    const s = await sendCommand(g.O.db, sorteio, { rodada: 1, chave: `${g.grupoId}:1`, grupo: g.grupoId });
+    const s = await enviar(g.O.db, sorteio, { rodada: 1, grupo: g.grupoId });
     await marcar("sorteios", s, "running");
     await negado(entrar(C, g.grupoId, g.codigo));
     // Controle: com o sorteio terminado em falha, a entrada passa.
@@ -100,13 +100,13 @@ describe("imutabilidade dos commands para o cliente", () => {
   test("cliente não muda status de command", async () => {
     const g = await grupoCom(false);
     const O = g.O;
-    const s = await sendCommand(O.db, sorteio, { rodada: 1, chave: `${g.grupoId}:1`, grupo: g.grupoId });
+    const s = await enviar(O.db, sorteio, { rodada: 1, grupo: g.grupoId });
     await negado(O.db.transact(O.db.tx.sorteios[s]!.update({ status: "done" })));
     await negado(O.db.transact(O.db.tx.sorteios[s]!.update({ status: "failed", error: "x" })));
     await negado(O.db.transact(O.db.tx.sorteios[s]!.update({ error: "x" })));
 
     const g2 = await grupoCom(true);
-    const r = await sendCommand(g2.O.db, reabertura, { grupo: g2.grupoId });
+    const r = await enviar(g2.O.db, reabertura, { grupo: g2.grupoId });
     await negado(g2.O.db.transact(g2.O.db.tx.reaberturas[r]!.update({ status: "done" })));
     await negado(g2.O.db.transact(g2.O.db.tx.reaberturas[r]!.update({ error: "x" })));
     await negado(A.db.transact(A.db.tx.reaberturas[r]!.update({ status: "failed" })));
@@ -115,7 +115,7 @@ describe("imutabilidade dos commands para o cliente", () => {
   test("cliente não liga nem desliga pares de um sorteio", async () => {
     const g = await grupoCom(false);
     const O = g.O;
-    const s = await sendCommand(O.db, sorteio, { rodada: 1, chave: `${g.grupoId}:1`, grupo: g.grupoId });
+    const s = await enviar(O.db, sorteio, { rodada: 1, grupo: g.grupoId });
     // O worker (admin) grava os pares do sorteio e um par solto, sem sorteio.
     const p1 = id();
     const p2 = id();
@@ -145,7 +145,7 @@ describe("imutabilidade dos commands para o cliente", () => {
 
 describe("exclusão de conta", () => {
   test("exclusão: dono cria e vê; outro não vê nem cria para terceiros", async () => {
-    const pedido = await sendCommand(A.db, exclusaoConta, { usuario: A.id });
+    const pedido = await enviar(A.db, exclusaoConta, { usuario: A.id });
 
     const doDono = await A.db.query({ pedidosExclusao: { $: { where: { id: pedido } } } });
     expect(doDono.pedidosExclusao).toHaveLength(1);
@@ -154,16 +154,16 @@ describe("exclusão de conta", () => {
     const doOutro = await estranho.db.query({ pedidosExclusao: { $: { where: { id: pedido } } } });
     expect(doOutro.pedidosExclusao).toHaveLength(0);
 
-    await negado(sendCommand(estranho.db, exclusaoConta, { usuario: A.id }));
+    await negado(enviar(estranho.db, exclusaoConta, { usuario: A.id }));
     await negado(estranho.db.transact(estranho.db.tx.pedidosExclusao[pedido]!.update({ status: "done" })));
     await negado(A.db.transact(A.db.tx.pedidosExclusao[pedido]!.update({ status: "done" })));
   });
 });
 
 describe("sorteio feliz", () => {
-  test("sorteio feliz: organizador cria a rodada 1 com sendCommand", async () => {
+  test("sorteio feliz: organizador cria a rodada 1 com enviar", async () => {
     const g = await grupoCom(false);
-    const s = await sendCommand(g.O.db, sorteio, { rodada: 1, chave: `${g.grupoId}:1`, grupo: g.grupoId });
+    const s = await enviar(g.O.db, sorteio, { rodada: 1, grupo: g.grupoId });
     const { sorteios } = await admin.query({ sorteios: { $: { where: { id: s } }, grupo: {} } });
     expect(sorteios[0]).toMatchObject({ status: "pending", attempts: 0, rodada: 1 });
     expect(sorteios[0]!.grupo?.id).toBe(g.grupoId);

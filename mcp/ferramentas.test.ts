@@ -208,7 +208,7 @@ describe("depois do sorteio", () => {
     // B "ainda não viu": a chamada durante o refazer não pode marcar.
     await admin.transact(admin.tx.participantes[part.B!]!.update({ viuParNaRodada: null }));
     try {
-      for (const status of ["pending", "running"]) {
+      for (const status of ["pending", "running"] as const) {
         await admin.transact(admin.tx.sorteios[sorteio2]!.update({ status }));
         expect(await meuAmigoSecreto(B.db, codigo)).toEqual({
           aviso: "O sorteio está sendo refeito. Tente de novo em instantes.",
@@ -246,7 +246,7 @@ describe("depois de reabrir o grupo", () => {
         .link({ grupo: grupoId }),
     );
     try {
-      for (const status of ["pending", "running"]) {
+      for (const status of ["pending", "running"] as const) {
         await admin.transact(admin.tx.sorteios[sorteio2]!.update({ status }));
         expect(await meuAmigoSecreto(A.db, codigo)).toEqual({ aviso: "O sorteio ainda não aconteceu" });
       }

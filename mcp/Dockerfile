@@ -12,8 +12,8 @@ COPY pacotes/instant-commands/package.json pacotes/instant-commands/
 COPY mcp/package.json mcp/
 RUN bun install --frozen-lockfile --production --filter amigo-secreto --filter @amigo/mcp --filter instant-commands && rm -rf /root/.bun/install/cache
 
-# Do @amigo/instant, só schema e commands: o kit de teste (@amigo/instant/teste) não entra em produção.
-COPY pacotes/instant/schema.ts pacotes/instant/commands.ts pacotes/instant/
+# Do @amigo/instant, só o schema: o kit de teste (@amigo/instant/teste) não entra em produção.
+COPY pacotes/instant/schema.ts pacotes/instant/
 # Da instant-commands, só o código (sem testes nem README).
 COPY pacotes/instant-commands/src pacotes/instant-commands/src
 COPY pacotes/dominio pacotes/dominio

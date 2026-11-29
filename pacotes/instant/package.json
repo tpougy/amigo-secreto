@@ -5,7 +5,6 @@
   "exports": {
     ".": "./schema.ts",
     "./perms": "./perms.ts",
-    "./commands": "./commands.ts",
     "./teste": "./testes/instant-teste.ts"
   },
   "scripts": {

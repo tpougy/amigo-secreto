@@ -1,35 +1,92 @@
 import { describe, expect, test } from "bun:test";
 import type { DefCampo } from "@amigo/dominio";
-import { emAndamento, erroReabertura, estadoPainel, rotuloStatusSorteio, reabertoEm, reabrindo, paraInputData, respostasVisiveis, usuarioDaChave, type SorteioBruto } from "./consultas";
+import {
+  erroReabertura,
+  estadoPainel,
+  pedidoDe,
+  pedidoEmAndamento,
+  reabertoEm,
+  paraInputData,
+  respostasVisiveis,
+  usuarioDaChave,
+  type Pedido,
+  type SorteioBruto,
+} from "./consultas";
 
 const s = (o: Partial<SorteioBruto> & { rodada: number; status: string; createdAt: number }): SorteioBruto => ({
   id: `s${o.createdAt}`,
   ...o,
 });
+/** O pedido como o `useCommand` o mostra (status/erro) com a rodada e a criação da linha. */
+const p = (o: Partial<Pedido> & { status: string; createdAt: number; rodada?: number }): Pedido => ({
+  id: `s${o.createdAt}`,
+  erro: null,
+  ...o,
+});
+
+describe("pedidoDe", () => {
+  const linhas = [s({ rodada: 2, status: "pending", createdAt: 7 })];
+  test("sem comando acompanhado (ou sem status): null", () => {
+    expect(pedidoDe({ id: null, status: null, error: null }, linhas)).toBeNull();
+    expect(pedidoDe({ id: "s7", status: null, error: null }, linhas)).toBeNull();
+  });
+  test("status e erro vêm da view; rodada e criação, da linha com o mesmo id", () => {
+    // A linha da consulta ainda diz `pending`: vale o status da view.
+    expect(pedidoDe({ id: "s7", status: "failed", error: { code: "X", message: "deu ruim" } }, linhas)).toEqual({
+      id: "s7",
+      status: "failed",
+      erro: "deu ruim",
+      rodada: 2,
+      createdAt: 7,
+    });
+  });
+  test("linha ainda fora da consulta: sem rodada nem criação", () => {
+    expect(pedidoDe({ id: "novo", status: "pending", error: null }, linhas)).toEqual({
+      id: "novo",
+      status: "pending",
+      erro: null,
+      rodada: undefined,
+      createdAt: undefined,
+    });
+  });
+});
+
+describe("pedidoEmAndamento", () => {
+  test("pending/running contam; done só enquanto o grupo não chegou à rodada", () => {
+    expect(pedidoEmAndamento(null, 0)).toBe(false);
+    expect(pedidoEmAndamento(p({ status: "pending", createdAt: 1 }), 0)).toBe(true);
+    expect(pedidoEmAndamento(p({ status: "running", createdAt: 1, rodada: 1 }), 0)).toBe(true);
+    expect(pedidoEmAndamento(p({ status: "done", createdAt: 1, rodada: 1 }), 0)).toBe(true);
+    expect(pedidoEmAndamento(p({ status: "done", createdAt: 1, rodada: 1 }), 1)).toBe(false);
+    expect(pedidoEmAndamento(p({ status: "done", createdAt: 1 }), 1)).toBe(false);
+    expect(pedidoEmAndamento(p({ status: "failed", createdAt: 1, rodada: 2 }), 1)).toBe(false);
+  });
+});
 
 describe("estadoPainel", () => {
   test("grupo reaberto (rodadaAtual == rodadaBase) volta a 'nunca'", () => {
     const c = s({ rodada: 1, status: "done", createdAt: 1 });
-    expect(estadoPainel(1, [c], 1).tipo).toBe("nunca");
-    expect(estadoPainel(1, [c], 0).tipo).toBe("concluido");
-    expect(estadoPainel(1, [c], null).tipo).toBe("concluido");
+    const pc = p({ rodada: 1, status: "done", createdAt: 1 });
+    expect(estadoPainel(1, pc, [c], 1).tipo).toBe("nunca");
+    expect(estadoPainel(1, pc, [c], 0).tipo).toBe("concluido");
+    expect(estadoPainel(1, pc, [c], null).tipo).toBe("concluido");
     // Sorteio novo depois de reabrir: andamento, erro (sem "concluído" anterior) e concluído.
-    expect(estadoPainel(1, [c, s({ rodada: 2, status: "pending", createdAt: 2 })], 1).tipo).toBe("andamento");
-    const e = estadoPainel(1, [c, s({ rodada: 2, status: "failed", createdAt: 2 })], 1);
+    expect(estadoPainel(1, p({ rodada: 2, status: "pending", createdAt: 2 }), [c], 1).tipo).toBe("andamento");
+    const e = estadoPainel(1, p({ rodada: 2, status: "failed", createdAt: 2 }), [c], 1);
     expect(e.tipo === "erro" && e.concluido).toBeNull();
-    const e2 = estadoPainel(2, [c, s({ rodada: 2, status: "done", createdAt: 2 })], 1);
+    const d = s({ rodada: 2, status: "done", createdAt: 2 });
+    const e2 = estadoPainel(2, p({ rodada: 2, status: "done", createdAt: 2 }), [c, d], 1);
     expect(e2.tipo === "concluido" && e2.sorteio?.rodada).toBe(2);
   });
   test("erro de refazer anterior à última reabertura concluída é ignorado", () => {
     const c = s({ rodada: 1, status: "done", createdAt: 1 });
-    const erroAntigo = s({ rodada: 2, status: "failed", createdAt: 2 });
+    const erroAntigo = p({ rodada: 2, status: "failed", createdAt: 2 });
     // Refazer falhou (rodada 2), depois o grupo foi reaberto (rodadaBase 1) em t=3.
-    expect(estadoPainel(1, [c, erroAntigo], 1, 3).tipo).toBe("nunca");
-    // Sem a data da reabertura, comportamento antigo (erro).
-    expect(estadoPainel(1, [c, erroAntigo], 1).tipo).toBe("erro");
+    expect(estadoPainel(1, erroAntigo, [c], 1, 3).tipo).toBe("nunca");
+    // Sem a data da reabertura, vale o erro.
+    expect(estadoPainel(1, erroAntigo, [c], 1).tipo).toBe("erro");
     // Erro de um sorteio pedido depois de reabrir continua aparecendo.
-    const erroNovo = s({ rodada: 2, status: "failed", createdAt: 4 });
-    expect(estadoPainel(1, [c, erroAntigo, erroNovo], 1, 3).tipo).toBe("erro");
+    expect(estadoPainel(1, p({ rodada: 2, status: "failed", createdAt: 4 }), [c], 1, 3).tipo).toBe("erro");
   });
   test("reabertoEm: a última reabertura concluída", () => {
     expect(reabertoEm([])).toBeNull();
@@ -43,26 +100,39 @@ describe("estadoPainel", () => {
     ).toBe(3);
   });
   test("nunca sorteou", () => {
-    expect(estadoPainel(0, []).tipo).toBe("nunca");
+    expect(estadoPainel(0, null, []).tipo).toBe("nunca");
   });
-  test("pending/running = andamento", () => {
-    expect(estadoPainel(0, [s({ rodada: 1, status: "pending", createdAt: 1 })]).tipo).toBe("andamento");
-    expect(estadoPainel(1, [s({ rodada: 1, status: "done", createdAt: 1 }), s({ rodada: 2, status: "running", createdAt: 2 })]).tipo).toBe("andamento");
+  test("pending/running = andamento, com o pedido da view", () => {
+    const pend = p({ rodada: 1, status: "pending", createdAt: 1 });
+    const e = estadoPainel(0, pend, []);
+    expect(e.tipo === "andamento" && e.pedido).toBe(pend);
+    expect(estadoPainel(1, p({ rodada: 2, status: "running", createdAt: 2 }), [s({ rodada: 1, status: "done", createdAt: 1 })]).tipo).toBe(
+      "andamento",
+    );
+    // Linha ainda fora da consulta (sem rodada): o status da view basta.
+    expect(estadoPainel(0, p({ status: "pending", createdAt: 1 }), []).tipo).toBe("andamento");
   });
-  test("erro na primeira rodada, depois retry com a mesma rodada", () => {
-    const erro = s({ rodada: 1, status: "failed", createdAt: 1, error: "São necessários pelo menos 3 participantes" });
-    const e = estadoPainel(0, [erro]);
+  test("done antes de o grupo chegar à rodada continua andamento (sem piscar o Sortear)", () => {
+    expect(estadoPainel(0, p({ rodada: 1, status: "done", createdAt: 1 }), []).tipo).toBe("andamento");
+    expect(estadoPainel(1, p({ rodada: 1, status: "done", createdAt: 1 }), [s({ rodada: 1, status: "done", createdAt: 1 })]).tipo).toBe(
+      "concluido",
+    );
+  });
+  test("erro na primeira rodada mostra a mensagem do pedido; depois o retry concluído", () => {
+    const erro = p({ rodada: 1, status: "failed", createdAt: 1, erro: "São necessários pelo menos 3 participantes" });
+    const e = estadoPainel(0, erro, []);
     expect(e.tipo).toBe("erro");
-    expect(e.tipo === "erro" && e.sorteio.error).toBe("São necessários pelo menos 3 participantes");
-    expect(estadoPainel(1, [erro, s({ rodada: 1, status: "done", createdAt: 2 })]).tipo).toBe("concluido");
+    expect(e.tipo === "erro" && e.pedido.erro).toBe("São necessários pelo menos 3 participantes");
+    const d = s({ rodada: 1, status: "done", createdAt: 2 });
+    expect(estadoPainel(1, p({ rodada: 1, status: "done", createdAt: 2 }), [d]).tipo).toBe("concluido");
   });
   test("erro ao refazer mantém o concluído anterior", () => {
     const c = s({ rodada: 1, status: "done", createdAt: 1 });
-    const e = estadoPainel(1, [c, s({ rodada: 2, status: "failed", createdAt: 2 })]);
+    const e = estadoPainel(1, p({ rodada: 2, status: "failed", createdAt: 2 }), [c]);
     expect(e.tipo === "erro" && e.concluido?.id).toBe(c.id);
   });
   test("concluído aponta para o sorteio da rodada atual", () => {
-    const e = estadoPainel(2, [
+    const e = estadoPainel(2, p({ rodada: 2, status: "done", createdAt: 2 }), [
       s({ rodada: 1, status: "done", createdAt: 1 }),
       s({ rodada: 2, status: "done", createdAt: 2 }),
     ]);
@@ -102,38 +172,19 @@ test("paraInputData no fuso de São Paulo", () => {
   expect(paraInputData(null)).toBe("");
 });
 
-describe("reaberturas", () => {
-  const r = (status: string, createdAt: number, error?: string) => ({ id: `r${createdAt}`, status, createdAt, error });
-  test("reabrindo() é true com reabertura running", () => {
-    expect(reabrindo([r("running", 1)])).toBe(true);
-    expect(reabrindo([r("done", 1), r("running", 2)])).toBe(true);
+describe("erroReabertura", () => {
+  const r = (status: string, createdAt: number, erro: string | null = null): Pedido => ({ id: `r${createdAt}`, status, createdAt, erro });
+  test("só com o grupo sorteado e a última reabertura falhada", () => {
+    expect(erroReabertura("sorteado", r("failed", 2, "Há um sorteio em andamento"))).toBe("Há um sorteio em andamento");
+    expect(erroReabertura("aberto", r("failed", 2, "O grupo não está sorteado"))).toBeNull();
+    expect(erroReabertura("sorteado", r("done", 2))).toBeNull();
+    expect(erroReabertura("sorteado", r("running", 2))).toBeNull();
+    expect(erroReabertura("sorteado", null)).toBeNull();
+    expect(erroReabertura("sorteado", r("failed", 2))).toBe("erro desconhecido");
   });
-  test("estadoPainel: sorteio running é andamento", () => {
-    expect(estadoPainel(0, [s({ rodada: 1, status: "running", createdAt: 1 })]).tipo).toBe("andamento");
-  });
-  test("emAndamento: running conta", () => {
-    expect(emAndamento([s({ rodada: 1, status: "running", createdAt: 1 })])).toBe(true);
-    expect(emAndamento([s({ rodada: 1, status: "pending", createdAt: 1 })])).toBe(true);
-    expect(emAndamento([s({ rodada: 1, status: "done", createdAt: 1 })])).toBe(false);
-    expect(emAndamento([s({ rodada: 1, status: "failed", createdAt: 1 })])).toBe(false);
-  });
-  test("rotuloStatusSorteio com os status novos", () => {
-    expect(rotuloStatusSorteio).toEqual({ pending: "Na fila", running: "Sorteando", done: "Concluído", failed: "Erro" });
-  });
-  test("reabrindo enquanto há pending", () => {
-    expect(reabrindo([])).toBe(false);
-    expect(reabrindo([r("done", 1), r("pending", 2)])).toBe(true);
-    expect(reabrindo([r("failed", 1)])).toBe(false);
-  });
-  test("erro da última reabertura só com o grupo sorteado", () => {
-    expect(erroReabertura("sorteado", [r("done", 1), r("failed", 2, "Há um sorteio em andamento")])).toBe(
-      "Há um sorteio em andamento",
-    );
-    expect(erroReabertura("aberto", [r("done", 1), r("failed", 2, "O grupo não está sorteado")])).toBeNull();
-    expect(erroReabertura("sorteado", [r("failed", 1, "x"), r("done", 2)])).toBeNull();
-    expect(erroReabertura("sorteado", [])).toBeNull();
+  test("erro de antes do sorteio vigente some", () => {
     // Clique duplo antes de um sorteio novo (concluído em 5): o erro velho some.
-    expect(erroReabertura("sorteado", [r("done", 1), r("failed", 2, "O grupo não está sorteado")], 5)).toBeNull();
-    expect(erroReabertura("sorteado", [r("failed", 6, "Há um sorteio em andamento")], 5)).toBe("Há um sorteio em andamento");
+    expect(erroReabertura("sorteado", r("failed", 2, "O grupo não está sorteado"), 5)).toBeNull();
+    expect(erroReabertura("sorteado", r("failed", 6, "Há um sorteio em andamento"), 5)).toBe("Há um sorteio em andamento");
   });
 });

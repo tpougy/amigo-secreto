@@ -1,20 +1,19 @@
-// Integração do handler `exclusao-conta`: app de TESTE do Instant + runner real da biblioteca.
-// Cada teste confere só os próprios ids (a assinatura pode pegar pedidos de outros prefixos).
+// Handler `exclusao-conta` (v2): `testCommand` contra o app de TESTE e `runCommand` (motor real,
+// MemoryStore, relógio simulado). Sem worker do mesmo app no ar; cada teste confere só os
+// próprios ids.
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
-import { sendCommand, waitForCommand } from "instant-commands/client";
-import { exclusaoConta } from "@amigo/instant/commands";
+import { runCommand, testCommand } from "instant-commands/testing";
 import { APELIDO_REMOVIDO, caminhoCapa } from "@amigo/dominio";
+import schema from "@amigo/instant";
 import { adminTeste, criarGrupoTeste, criarUsuario, entrar, limparTudo, novoPrefixo, simularWorker, type Usuario } from "@amigo/instant/teste";
-import type { AdminDb } from "./comum";
-import { criarExclusaoContaHandler, limparDados, MSG_PADRAO_EXCLUSAO } from "./exclusaoConta";
-import { rodarComRunner } from "./teste";
+import { exclusaoConta } from "./exclusaoConta";
 
 setDefaultTimeout(60_000);
 
 const PREFIXO = novoPrefixo("worker-exclusao");
 const admin = adminTeste();
-const ESPERA = { timeoutMs: 30_000 };
+const VAZIO = { anonimizadas: 0, semRefazer: 0, apagadas: 0, grupos: 0 };
 
 afterAll(async () => {
   await limparTudo(PREFIXO);
@@ -32,7 +31,12 @@ async function responder(u: Usuario, participanteId: string, grupoId: string): P
   return respostaId;
 }
 
-describe("handler exclusao-conta", () => {
+/** Um `s.db` falso sem nenhuma conta (plano vazio); `deleteUser` configurável. */
+function dbFalso(deleteUser: () => Promise<void> = async () => {}) {
+  return { query: async () => ({ $users: [] }), auth: { deleteUser } };
+}
+
+describe("handler exclusao-conta (testCommand)", () => {
   test("apaga a conta: participações, grupos organizados e $users; pedido done com o resumo", async () => {
     const [x, o] = await Promise.all([criarUsuario(PREFIXO), criarUsuario(PREFIXO)]);
     // Grupo sorteado de O (X participa): X vira "Participante removido".
@@ -56,26 +60,21 @@ describe("handler exclusao-conta", () => {
     const g2 = await criarGrupoTeste(o);
     const pXAberto = await entrar(x, g2.grupoId, g2.codigo);
     const rXAberto = await responder(x, pXAberto, g2.grupoId);
-    // Grupo que X organiza.
+    // Grupo que X organiza, com capa.
     const g3 = await criarGrupoTeste(x, { organizadorParticipa: true });
     const capa = await admin.storage.uploadFile(caminhoCapa(g3.grupoId), Buffer.from([0xff, 0xd8, 0xff, 0xd9]), {
       contentType: "image/jpeg",
     });
     await admin.transact(admin.tx.grupos[g3.grupoId]!.link({ capa: capa.data.id }));
 
-    const amb = await rodarComRunner([criarExclusaoContaHandler()], { db: admin });
-    try {
-      const pedido = await sendCommand(x.db, exclusaoConta, { usuario: x.id });
-      // Depois que o `$users` some o pedido deixa de ser visível ao usuário: espera como admin.
-      const fim = await waitForCommand(admin, exclusaoConta, pedido, ESPERA);
-      const p = fim;
-      expect(p.status).toBe("done");
-      expect(p.result).toEqual({ anonimizadas: 1, semRefazer: 0, apagadas: 1, grupos: 1 });
-      expect(p.error ?? null).toBeNull();
-      expect(typeof p.finishedAt).toBe("number");
-    } finally {
-      await amb.parar();
-    }
+    // O pedido sai como X (regras); a vista final é lida como admin: depois que o `$users` some,
+    // uma consulta como X é recusada (`record-not-found: app-user`).
+    const comoX = { transact: (c: unknown) => x.db.transact(c as never), query: (q: unknown) => admin.query(q as never) };
+    const v = await testCommand(schema, [exclusaoConta], admin).as({ db: comoX }).send("exclusao-conta", { usuario: x.id });
+    expect(v.status).toBe("done");
+    expect(v.result).toEqual({ anonimizadas: 1, semRefazer: 0, apagadas: 1, grupos: 1 });
+    expect(v.error).toBeNull();
+
     expect((await admin.query({ $users: { $: { where: { id: x.id } } } })).$users).toEqual([]);
     const r = await admin.query({
       participantes: {
@@ -89,7 +88,7 @@ describe("handler exclusao-conta", () => {
       grupos: { $: { where: { id: { $in: [g1.grupoId, g2.grupoId, g3.grupoId] } } } },
       $files: { $: { where: { path: caminhoCapa(g3.grupoId) } } },
     });
-    expect(r.participantes.map((p) => p.id)).toEqual([pX]);
+    expect(r.participantes.map((q) => q.id)).toEqual([pX]);
     const anon = r.participantes[0]!;
     expect(anon.removido).toBe(true);
     expect(anon.removidoNaRodada).toBe(1);
@@ -102,66 +101,63 @@ describe("handler exclusao-conta", () => {
     expect(r.respostas).toEqual([]);
     expect(r.grupos.map((g) => g.id).sort()).toEqual([g1.grupoId, g2.grupoId].sort());
     expect(r.$files).toEqual([]);
-    // O organizador vê o removido na rodada atual (banner).
-    const vis = (await o.db.query({ grupos: { $: { where: { id: g1.grupoId } }, participantes: {} } })).grupos[0]!;
-    expect(vis.participantes.find((p) => p.id === pX)!.removidoNaRodada).toBe(vis.rodadaAtual);
-
-    // Idempotente: limpar de novo devolve o resumo vazio e não muda nada.
-    expect(await limparDados(admin, x.id)).toEqual({ anonimizadas: 0, semRefazer: 0, apagadas: 0, grupos: 0 });
-    expect((await admin.query({ participantes: { $: { where: { id: pX } } } })).participantes).toHaveLength(1);
-  });
-
-  test("auth.deleteUser falha além do retry → failed com a mensagem padrão, dados já limpos", async () => {
-    const v = await criarUsuario(PREFIXO);
-    const g = await criarGrupoTeste(await criarUsuario(PREFIXO));
-    const pV = await entrar(v, g.grupoId, g.codigo);
-    const dbInstavel = new Proxy(admin, {
-      get(t, k, r) {
-        const val = Reflect.get(t, k, r);
-        if (k !== "auth") return typeof val === "function" ? val.bind(t) : val;
-        return new Proxy(val, {
-          get(a, k2, r2) {
-            if (k2 === "deleteUser") return async () => { throw new Error("auth fora"); };
-            return Reflect.get(a, k2, r2);
-          },
-        });
-      },
-    }) as AdminDb;
-    const amb = await rodarComRunner(
-      [criarExclusaoContaHandler({ retryPolicy: { maximumAttempts: 2, initialInterval: "50ms", backoffCoefficient: 1, maximumInterval: "50ms" } })],
-      { db: dbInstavel },
-    );
-    try {
-      const pedido = await sendCommand(v.db, exclusaoConta, { usuario: v.id });
-      const fim = await waitForCommand(admin, exclusaoConta, pedido, ESPERA);
-      expect(fim.status).toBe("failed");
-      expect(fim.error).toBe(MSG_PADRAO_EXCLUSAO);
-    } finally {
-      await amb.parar();
-    }
-    const r = await admin.query({
-      $users: { $: { where: { id: v.id } } },
-      participantes: { $: { where: { id: pV } } },
-    });
-    expect(r.$users).toHaveLength(1); // o usuário continua: o reprocessamento diário tenta de novo
-    expect(r.participantes).toEqual([]); // limpar-dados já tinha rodado
   });
 });
 
-describe("handler exclusao-conta: reexecução", () => {
-  test("usuário já apagado (reexecução) → done sem erro", async () => {
-    const x = await criarUsuario(PREFIXO);
-    const pedido = await sendCommand(x.db, exclusaoConta, { usuario: x.id });
-    // O usuário some antes de o runner existir: o pedido fica sem link, como numa reexecução.
-    await admin.auth.deleteUser({ id: x.id });
-    const amb = await rodarComRunner([criarExclusaoContaHandler()], { db: admin });
-    try {
-      const fim = await waitForCommand(admin, exclusaoConta, pedido, ESPERA);
-      expect(fim.status).toBe("done");
-      expect(fim.result).toEqual({ anonimizadas: 0, semRefazer: 0, apagadas: 0, grupos: 0 });
-      expect(fim.error ?? null).toBeNull();
-    } finally {
-      await amb.parar();
-    }
+describe("handler exclusao-conta (runCommand)", () => {
+  test("(Foco 4) deleteUser falha 20 vezes dentro do passo → done com retry longo; com 10 tentativas, failed", async () => {
+    /** `s.db` falso cujo `deleteUser` lança nas primeiras `n` chamadas. */
+    const instavel = (n: number) => {
+      let falhas = 0;
+      return dbFalso(async () => {
+        if (falhas < n) {
+          falhas++;
+          throw new Error("auth fora");
+        }
+      });
+    };
+    const t0 = Date.now();
+    const { outcome, store } = await runCommand(exclusaoConta, { usuario: id() }, { db: instavel(20) });
+    expect(outcome).toEqual({ kind: "done", result: VAZIO });
+    const [row] = [...store.commands.values()] as (Record<string, unknown> & { status: string })[];
+    expect(row!.status).toBe("done");
+    // As falhas no passo contam tentativa: passou do limite do "padrao" (10).
+    expect(row!.attempts as number).toBeGreaterThan(10);
+    // Backoff 1 s → 60 s no relógio simulado (minutos), sem espera real.
+    expect(store.now() - t0).toBeGreaterThan(10 * 60_000);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+
+    // Mesma situação com 10 tentativas (o limite do "padrao"): esgota e termina failed.
+    const curto = { ...exclusaoConta, retry: { ...exclusaoConta.retry, maximumAttempts: 10 } };
+    const r = await runCommand(curto, { usuario: id() }, { db: instavel(20) });
+    expect(r.outcome).toEqual({ kind: "failed", code: "UNEXPECTED" });
+  });
+
+  test("usuário que já não existe (reexecução) → done com o resumo vazio", async () => {
+    // `s.db` real: a conta não existe, o plano é vazio e `deleteUser` de id inexistente é ignorado.
+    const { outcome } = await runCommand(exclusaoConta, { usuario: id() }, { db: admin });
+    expect(outcome).toEqual({ kind: "done", result: VAZIO });
+  });
+
+  test("pedido sem usuário ligado (o $users sumiu) → done com o resumo vazio, sem deleteUser", async () => {
+    let chamou = false;
+    const { outcome } = await runCommand(exclusaoConta, {} as never, {
+      db: dbFalso(async () => {
+        chamou = true;
+      }),
+    });
+    expect(outcome).toEqual({ kind: "done", result: VAZIO });
+    expect(chamou).toBe(false);
+  });
+
+  test("auth.deleteUser falha além do retry → failed UNEXPECTED (o reprocessamento diário cria outro)", async () => {
+    const { outcome, store } = await runCommand(exclusaoConta, { usuario: id() }, {
+      db: dbFalso(async () => {
+        throw new Error("auth fora");
+      }),
+    });
+    expect(outcome).toEqual({ kind: "failed", code: "UNEXPECTED" });
+    const [row] = [...store.commands.values()] as (Record<string, unknown> & { status: string })[];
+    expect(row!.error).toBe("Não foi possível apagar a conta.");
   });
 });

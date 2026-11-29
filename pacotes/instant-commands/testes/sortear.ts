@@ -1,8 +1,12 @@
+// A command in the flat rule shape (`CommandSpec`), for the unit tests of the rule generation, the
+// input validation and the result validation.
 import { i } from "@instantdb/core";
 import { z } from "zod";
-import { defineCommand } from "../src/index";
+import type { Command, CommandSpec } from "../src/command";
 
-export const sortear = defineCommand({
+export const ruleSpec = <const S extends CommandSpec>(spec: S): Command<S> => spec as Command<S>;
+
+export const sortear = ruleSpec({
   name: "sortear",
   entity: "sorteios",
   fields: {

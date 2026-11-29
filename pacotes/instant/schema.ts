@@ -1,11 +1,152 @@
 // Schema do Instant (apps `amigo-secreto` e `amigo-secreto-teste`).
 // Aplicado com `infra/instant/instant-push.sh <prod|teste>`.
+//
+// Os três commands (`sorteio`, `reabertura`, `exclusao-conta`) são declarados aqui, dentro do
+// `schema()` de `instant-commands`: dele saem as entidades `sorteios`, `reaberturas` e
+// `pedidosExclusao` (com os atributos padrão do motor), os links `sorteioGrupo`, `reaberturaGrupo`
+// e `pedidoExclusaoUsuario` e as entidades do motor (`icSteps`, `icRuns`, `icSchedules`,
+// `icWorker`). As regras saem de `perms()` (perms.ts). Os nomes de entidades, links e o atributo
+// `chave` são os de produção: mudá-los faria o push apagar dados.
 import { i } from "@instantdb/core";
-import { commandEntities, commandLinks } from "instant-commands/schema";
+import { z } from "zod";
+import { command, schema as defineSchema, semCommandAberto } from "instant-commands/schema";
 import type { ValorResposta } from "@amigo/dominio";
-import { commands } from "./commands";
 
-const _schema = i.schema({
+// Recusas do envio (antes de existir o pedido) comuns aos três commands; o front mostra a mensagem.
+const RECUSAS = {
+  offline: "Sem conexão. Tente de novo quando voltar a internet.",
+  denied: "Você não tem permissão para fazer isso agora.",
+  invalid: "Pedido inválido. Recarregue a página e tente de novo.",
+};
+
+// Pedidos de sorteio e de reabertura: 5 por hora por usuário (cobra também os negados).
+const CINCO_POR_HORA = {
+  limits: [{ capacity: 5, refill: { amount: 5, period: "1 hour", type: "greedy" as const } }],
+};
+
+export const sorteio = command({
+  entity: "sorteios",
+  args: {
+    grupo: command.link("grupos", { reverse: "sorteios", onDelete: "cascade", name: "sorteioGrupo" }),
+    rodada: i.number(),
+  },
+  // Um pedido por grupo e rodada: `chave` = <grupoId>:<rodada>, conferida pela regra gerada. Um
+  // sorteio que falha libera a chave.
+  unique: { args: ["grupo", "rodada"], attr: "chave" },
+  // Enquanto o sorteio está aberto, as regras do app recusam mudanças nos participantes, nas
+  // restrições e no status do grupo (`semCommandAberto` em perms.ts).
+  locks: "grupo",
+  bind: {
+    ehOrganizador: "auth.id != null && auth.id in data.ref('grupo.organizador.id')",
+    ehMembro: "auth.id != null && auth.id in data.ref('grupo.participantes.usuario.id')",
+    // Rodada seguinte à atual, no máximo 3 por abertura (rodada − rodadaBase ≤ 3, com
+    // rodadaBase ausente = 0: grupos antigos não têm o atributo e o ref volta vazio ou [null]).
+    // Como rodadaBase ≥ 0, `rodada <= 3` já basta quando cabe.
+    rodadaValida:
+      "(data.rodada <= 3 || data.ref('grupo.rodadaBase').exists(b, b != null && data.rodada - b <= 3)) && (data.rodada - 1) in data.ref('grupo.rodadaAtual')",
+    grupoNaoEncerrado: "!('encerrado' in data.ref('grupo.status'))",
+    // Com uma reabertura aberta, o sorteio espera: senão a reabertura apagaria os pares novos.
+    // O mesmo texto de `semCommandAberto(reabertura, "grupo")` (a reabertura é declarada depois).
+    semReaberturaAberta:
+      "!('pending' in data.ref('grupo.reaberturas.status') || 'running' in data.ref('grupo.reaberturas.status'))",
+  },
+  allow: {
+    // A biblioteca acrescenta o rateLimit (primeiro: todo pedido, inclusive negado, gasta um
+    // token), a conferência da `chave` e os campos padrão (`status == 'pending'` etc.).
+    create: "ehOrganizador && rodadaValida && grupoNaoEncerrado && semReaberturaAberta",
+    view: "ehMembro || ehOrganizador",
+    // O servidor checa `delete` também nos filhos apagados em cascata: sem isso o organizador
+    // não consegue apagar o grupo depois do sorteio. Não lhe dá poder novo (ele já pode apagar o
+    // grupo inteiro) nem revela pares.
+    delete: "ehOrganizador",
+    // Os pares (link `parSorteio`) ficam protegidos pelo lado `pares` (perms.ts) e pelo
+    // `update: "false"` gerado; testado em permissoes.commands.test.ts.
+    link: { grupo: "auth.id in linkedData.ref('organizador.id')" },
+  },
+  rateLimit: CINCO_POR_HORA,
+  result: z.object({ pares: z.number().int() }),
+  errors: {
+    RODADA_INVALIDA: "Rodada inválida",
+    PARTICIPANTES_MUDARAM: "Os participantes mudaram durante o sorteio. Tente de novo.",
+    GRUPO_ENCERRADO: "O grupo foi encerrado.",
+    GRUPO_INEXISTENTE: "O grupo não existe mais",
+    // Os dois `ErroSorteio` de @amigo/dominio (`sortear`), com as mesmas mensagens.
+    POUCOS_PARTICIPANTES: "São necessários pelo menos 3 participantes",
+    RESTRICOES_IMPOSSIVEIS: "As restrições tornam o sorteio impossível",
+  },
+  rejected: {
+    ...RECUSAS,
+    duplicate: "Já existe um pedido de sorteio para esta rodada.",
+    rateLimited: "Muitos pedidos de sorteio em pouco tempo. Tente de novo mais tarde.",
+  },
+  defaultErrorMessage: "Não foi possível concluir o sorteio. Tente de novo.",
+  deadline: "10m",
+});
+
+// Reabrir o grupo (desfazer o sorteio): só o organizador cria, com o grupo `sorteado` e sem
+// sorteio aberto; o worker apaga os pares, reabre o grupo e grava `rodadaBase`.
+export const reabertura = command({
+  entity: "reaberturas",
+  args: {
+    grupo: command.link("grupos", { reverse: "reaberturas", onDelete: "cascade", name: "reaberturaGrupo" }),
+  },
+  locks: "grupo",
+  bind: {
+    ehOrganizador: "auth.id != null && auth.id in data.ref('grupo.organizador.id')",
+    ehMembro: "auth.id != null && auth.id in data.ref('grupo.participantes.usuario.id')",
+    grupoSorteado: "'sorteado' in data.ref('grupo.status')",
+    semSorteioAberto: semCommandAberto(sorteio, "grupo"),
+  },
+  allow: {
+    create: "ehOrganizador && grupoSorteado && semSorteioAberto",
+    view: "ehMembro || ehOrganizador",
+    // Como em sorteio: o servidor checa `delete` também nos filhos apagados em cascata (avaliado
+    // no estado anterior, com o grupo ainda ligado), então sem isso o organizador não apaga o
+    // grupo depois de reabrir. Não lhe dá poder novo: ele já pode apagar o grupo inteiro.
+    delete: "ehOrganizador",
+    link: { grupo: "auth.id in linkedData.ref('organizador.id')" },
+  },
+  rateLimit: CINCO_POR_HORA,
+  result: z.object({ pares: z.number().int() }),
+  errors: {
+    GRUPO_INEXISTENTE: "O grupo não existe mais",
+    GRUPO_NAO_SORTEADO: "O grupo não está sorteado",
+    SORTEIO_EM_ANDAMENTO: "Há um sorteio em andamento",
+  },
+  rejected: {
+    ...RECUSAS,
+    rateLimited: "Muitos pedidos de reabertura em pouco tempo. Tente de novo mais tarde.",
+  },
+  defaultErrorMessage: "Não foi possível reabrir o grupo. Tente de novo.",
+  deadline: "10m",
+});
+
+// "Apagar minha conta": o próprio usuário cria (ligado ao próprio $users) e vê; o worker executa.
+// Sem cascata: o pedido sobrevive ao usuário, como histórico. Sem `deadline` (retries longos) e
+// sem limite de idade na fila: um pedido antigo ainda deve ser cumprido.
+export const exclusaoConta = command({
+  entity: "pedidosExclusao",
+  args: {
+    usuario: command.link("$users", { reverse: "pedidosExclusao", name: "pedidoExclusaoUsuario" }),
+  },
+  allow: {
+    create: "auth.id != null && auth.id in data.ref('usuario.id')",
+    view: "auth.id != null && auth.id in data.ref('usuario.id')",
+    delete: "false",
+    link: { usuario: "auth.id == linkedData.id" },
+  },
+  result: z.object({
+    anonimizadas: z.number().int(),
+    semRefazer: z.number().int(),
+    apagadas: z.number().int(),
+    grupos: z.number().int(),
+  }),
+  rejected: RECUSAS,
+  defaultErrorMessage: "Não foi possível apagar a conta.",
+  maxQueueAge: null,
+});
+
+const _schema = defineSchema({
   entities: {
     $files: i.entity({
       path: i.string().unique().indexed(),
@@ -67,9 +208,7 @@ const _schema = i.schema({
     pares: i.entity({
       chave: i.string().unique(), // <sorteioId>:<doadorParticipanteId>
     }),
-    // Os pedidos `sorteios`, `reaberturas` e `pedidosExclusao` (status, error, result, attempts,
-    // createdAt, finishedAt e os campos de cada um) saem dos commands (commands.ts).
-    ...commandEntities(commands),
+    // Os pedidos `sorteios`, `reaberturas` e `pedidosExclusao` saem de `commands` (abaixo).
   },
   links: {
     grupoOrganizador: {
@@ -126,10 +265,10 @@ const _schema = i.schema({
       forward: { on: "grupos", has: "one", label: "capa" },
       reverse: { on: "$files", has: "one", label: "grupoCapa" },
     },
-    // `sorteioGrupo`, `reaberturaGrupo` e `pedidoExclusaoUsuario` saem dos commands.
-    ...commandLinks(commands),
+    // `sorteioGrupo`, `reaberturaGrupo` e `pedidoExclusaoUsuario` saem de `commands`.
   },
   rooms: {},
+  commands: { sorteio, reabertura, "exclusao-conta": exclusaoConta },
 });
 
 type _AppSchema = typeof _schema;

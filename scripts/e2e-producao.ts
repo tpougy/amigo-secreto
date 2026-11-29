@@ -1,13 +1,54 @@
-// E2E contra o app Instant de PRODUÇÃO, servido pelo `amigo-worker` no Dokku.
-// Uso (da raiz, que tem o .env): bun scripts/e2e-producao.ts  → exit 0 se tudo passar.
+// E2E contra o app Instant servido por um worker da instant-commands v2: PRODUÇÃO (padrão, o
+// `amigo-worker` no Dokku) ou DEV (`--alvo dev`, com um worker local, ex.: `bun run dev`).
+// Uso (da raiz, com as credenciais carregadas): bun scripts/e2e-producao.ts [--alvo dev|producao]
+// Sai com 0 se tudo passar. Imprime só contagens e status, nunca dados pessoais.
 // Tudo o que cria leva o prefixo `e2e-<timestamp>` e é apagado no fim, passe ou falhe.
 // Fluxo: 4 pessoas entram e sorteiam; o organizador reabre o grupo, um retardatário entra pelo
 // código e a rodada 2 é sorteada com os 5.
 import { id, init } from "@instantdb/admin";
 import schema from "@amigo/instant";
-import { reabertura, sorteio } from "@amigo/instant/commands";
-import { sendCommand } from "instant-commands/client";
+import { init as initCore } from "instant-commands/core";
 import { camposIniciais, formatarCodigo, gerarCodigo, normalizarCodigo } from "@amigo/dominio";
+
+const argAlvo = process.argv.indexOf("--alvo");
+const ALVO = argAlvo >= 0 ? process.argv[argAlvo + 1] : "producao";
+if (ALVO !== "dev" && ALVO !== "producao") {
+  console.error("uso: bun scripts/e2e-producao.ts [--alvo dev|producao]");
+  process.exit(2);
+}
+const VARS =
+  ALVO === "dev"
+    ? { app: "INSTANT_DEV_APP_ID", token: "INSTANT_DEV_ADMIN_TOKEN" }
+    : { app: "INSTANT_APP_ID", token: "INSTANT_ADMIN_TOKEN" };
+
+// O core do Instant guarda estado em IndexedDB e escuta `window`; no Bun usamos memória e rede sempre ativa.
+class ArmazemMemoria {
+  private mapa = new Map<string, unknown>();
+  constructor(_appId: string, _nome: string) {}
+  async getItem(k: string) {
+    return this.mapa.get(k);
+  }
+  async removeItem(k: string) {
+    this.mapa.delete(k);
+  }
+  async multiSet(pares: Array<[string, unknown]>) {
+    for (const [k, v] of pares) this.mapa.set(k, v);
+  }
+  async getAllKeys() {
+    return [...this.mapa.keys()];
+  }
+}
+const RedeAtiva = {
+  async getIsOnline() {
+    return true;
+  },
+  listen: () => () => {},
+};
+
+// O core só liga o cliente se achar `window` (e usa BroadcastChannel entre abas, que aqui vazaria
+// de um usuário para o outro no mesmo processo).
+(globalThis as Record<string, unknown>).window ??= {};
+(globalThis as Record<string, unknown>).BroadcastChannel = undefined;
 
 const PRAZO_MS = 60_000;
 const PREFIXO = `e2e-${Date.now()}`;
@@ -19,17 +60,18 @@ function exigir(nome: string): string {
 }
 
 const admin = init({
-  appId: exigir("INSTANT_APP_ID"),
-  adminToken: exigir("INSTANT_ADMIN_TOKEN"),
+  appId: exigir(VARS.app),
+  adminToken: exigir(VARS.token),
   apiURI: exigir("INSTANT_API_URI"),
   schema,
 });
 
-type Usuario = { email: string; id: string; db: ReturnType<typeof admin.asUser> };
+type Core = ReturnType<typeof initCore<typeof schema>>;
+type Usuario = { email: string; id: string; db: ReturnType<typeof admin.asUser>; core: Core };
+const cores: Core[] = [];
 
 const t0 = Date.now();
 const passo = (msg: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${msg}`);
-const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function confere(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`falhou: ${msg}`);
@@ -37,10 +79,21 @@ function confere(cond: unknown, msg: string): asserts cond {
 
 async function criarUsuario(n: number): Promise<Usuario> {
   const email = `${PREFIXO}-${n}@teste.amigo`;
-  await admin.auth.createToken({ email });
+  const token = await admin.auth.createToken({ email });
   const u = await admin.auth.getUser({ email });
   confere(u, `usuário ${n} criado`);
-  return { email, id: u.id, db: admin.asUser({ email }) };
+  // Cliente core autenticado como o usuário (o mesmo caminho do navegador, com a instant-commands/core).
+  const core: Core = initCore<typeof schema>({
+    appId: exigir(VARS.app),
+    apiURI: exigir("INSTANT_API_URI"),
+    websocketURI: process.env.INSTANT_WS_URI ?? `${exigir("INSTANT_API_URI").replace(/^http/, "ws")}/runtime/session`,
+    schema,
+    // Um cliente por usuário: sem isto o core devolve o mesmo cliente para o mesmo app.
+    __extraDedupeKey: u.id,
+  } as any, ArmazemMemoria as never, RedeAtiva as never);
+  cores.push(core);
+  await core.auth.signInWithToken(token);
+  return { email, id: u.id, db: admin.asUser({ email }), core };
 }
 
 /** Entra como a UI faz: normaliza o código digitado, acha o grupo pela prévia e cria o participante. */
@@ -66,28 +119,39 @@ async function entrarPorCodigo(u: Usuario, digitado: string, apelido: string): P
   return participanteId;
 }
 
-async function lerStatus(entidade: "sorteios" | "reaberturas", alvoId: string): Promise<string> {
-  const onde = { $: { where: { id: alvoId } } };
-  const r =
-    entidade === "sorteios"
-      ? (await admin.query({ sorteios: onde })).sorteios
-      : (await admin.query({ reaberturas: onde })).reaberturas;
-  return r[0]?.status ?? "";
-}
-
-/** Espera o worker de produção tirar o pedido de `pending`/`running`; devolve o status final. */
-async function esperarWorker(entidade: "sorteios" | "reaberturas", alvoId: string): Promise<string> {
+/** Envia o command pelo store e espera o worker levá-lo a um estado final; devolve o id e o status. */
+async function enviarEEsperar(
+  u: Usuario,
+  nome: "sorteio" | "reabertura",
+  args: { grupo: string; rodada?: number },
+): Promise<{ id: string; status: string }> {
+  const store = u.core.commandStore(nome);
   const inicio = Date.now();
   let status = "";
-  while (Date.now() - inicio < PRAZO_MS) {
-    const s = await lerStatus(entidade, alvoId);
-    if (s !== status) passo(`   ${entidade}: ${s}`);
-    status = s;
-    if (status !== "pending" && status !== "running") break;
-    await dormir(500);
+  try {
+    const final = new Promise<ReturnType<typeof store.current>>((resolve, reject) => {
+      const limite = setTimeout(() => resolve(store.current()), PRAZO_MS);
+      store.subscribe((v) => {
+        if (v.status && v.status !== status) {
+          status = v.status;
+          passo(`   ${nome}: ${v.status}`);
+        }
+        if (v.rejected) {
+          clearTimeout(limite);
+          reject(new Error(`${nome} recusado (${v.rejected.code})`));
+        } else if (v.done || v.failed) {
+          clearTimeout(limite);
+          resolve(v);
+        }
+      });
+    });
+    const [, v] = await Promise.all([store.send(args as never), final]);
+    passo(`   em ${((Date.now() - inicio) / 1000).toFixed(1)}s`);
+    confere(v.id, `${nome} recebeu id`);
+    return { id: v.id, status: v.status ?? "" };
+  } finally {
+    store.destroy();
   }
-  passo(`   em ${((Date.now() - inicio) / 1000).toFixed(1)}s`);
-  return status;
 }
 
 /** Cada usuário vê exatamente 1 par, o dele, e os receptores formam uma permutação. */
@@ -103,10 +167,6 @@ async function conferirPares(usuarios: Usuario[], participantes: string[], rodad
     receptores.add(p.receptor.id);
   }
   confere(receptores.size === usuarios.length, "receptores distintos");
-}
-
-async function pedirSorteio(org: Usuario, grupoId: string, rodada: number): Promise<string> {
-  return sendCommand(org.db, sorteio, { rodada, chave: `${grupoId}:${rodada}`, grupo: grupoId });
 }
 
 async function limpar(): Promise<void> {
@@ -154,9 +214,13 @@ async function main(): Promise<void> {
   const participantes: string[] = [];
   let falha: unknown;
   try {
-    passo(`prefixo ${PREFIXO}`);
-    // 1. organizador e 3 participantes
-    const [org, ...outros] = await Promise.all([0, 1, 2, 3].map(criarUsuario));
+    passo(`alvo ${ALVO}, prefixo ${PREFIXO}`);
+    // 1. organizador e 3 participantes. `allSettled`: se um falhar, espera os outros terminarem antes
+    // da limpeza (senão um usuário criado depois dela sobraria).
+    const criados = await Promise.allSettled([0, 1, 2, 3].map(criarUsuario));
+    const recusa = criados.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (recusa) throw recusa.reason;
+    const [org, ...outros] = criados.map((r) => (r as PromiseFulfilledResult<Usuario>).value);
     const retardatario = await criarUsuario(4);
     const usuarios = [org!, ...outros];
     passo(`1. ${usuarios.length} usuários criados (organizador + 3)`);
@@ -192,27 +256,21 @@ async function main(): Promise<void> {
     }
     passo(`2. ${participantes.length} participantes entraram pelo código`);
 
-    // 3. o organizador pede o sorteio
-    sorteios.push(await pedirSorteio(org!, grupoId, 1));
-    passo(`3. sorteio ${sorteios[0]} pedido`);
-
-    // 4. espera `done` (o amigo-worker de produção é quem processa)
-    const s1 = await esperarWorker("sorteios", sorteios[0]!);
-    confere(s1 === "done", `sorteio concluído em até ${PRAZO_MS / 1000}s (status: ${s1})`);
-    passo("4. rodada 1 concluída");
+    // 3 e 4. o organizador pede o sorteio e espera `done` (o worker da v2 é quem processa)
+    const s1 = await enviarEEsperar(org!, "sorteio", { grupo: grupoId, rodada: 1 });
+    sorteios.push(s1.id);
+    confere(s1.status === "done", `sorteio concluído em até ${PRAZO_MS / 1000}s (status: ${s1.status})`);
+    passo("3-4. rodada 1 concluída");
 
     // 5. cada um vê exatamente 1 par, o dele, e os receptores formam uma permutação
     await conferirPares(usuarios, participantes, 1);
     passo("5. cada participante vê exatamente 1 par");
 
     // 6. o organizador reabre o grupo (como o botão "Reabrir grupo para novos participantes")
-    const reaberturaId = await sendCommand(org!.db, reabertura, { grupo: grupoId });
-    reaberturas.push(reaberturaId);
-    passo(`6. reabertura ${reaberturaId} pedida`);
-
     // 7. o worker desfaz o sorteio: grupo aberto, rodadaBase = 1 e ninguém vê par
-    const r1 = await esperarWorker("reaberturas", reaberturaId);
-    confere(r1 === "done", `reabertura concluída em até ${PRAZO_MS / 1000}s (status: ${r1})`);
+    const r1 = await enviarEEsperar(org!, "reabertura", { grupo: grupoId });
+    reaberturas.push(r1.id);
+    confere(r1.status === "done", `reabertura concluída em até ${PRAZO_MS / 1000}s (status: ${r1.status})`);
     const { grupos } = await admin.query({ grupos: { $: { where: { id: grupoId } } } });
     confere(grupos[0]?.status === "aberto", "grupo voltou a aberto");
     confere(grupos[0]?.rodadaAtual === 1 && grupos[0]?.rodadaBase === 1, "rodadaAtual 1 e rodadaBase 1");
@@ -228,9 +286,9 @@ async function main(): Promise<void> {
     passo("8. retardatário entrou pelo código");
 
     // 9. sorteia a rodada 2 com os 5
-    sorteios.push(await pedirSorteio(org!, grupoId, 2));
-    const s2 = await esperarWorker("sorteios", sorteios[1]!);
-    confere(s2 === "done", `rodada 2 concluída em até ${PRAZO_MS / 1000}s (status: ${s2})`);
+    const s2 = await enviarEEsperar(org!, "sorteio", { grupo: grupoId, rodada: 2 });
+    sorteios.push(s2.id);
+    confere(s2.status === "done", `rodada 2 concluída em até ${PRAZO_MS / 1000}s (status: ${s2.status})`);
     passo("9. rodada 2 concluída");
 
     // 10. cada um dos 5 vê exatamente 1 par, o da rodada 2
@@ -249,6 +307,7 @@ async function main(): Promise<void> {
     falha ??= e;
   }
 
+  for (const c of cores) c.shutdown();
   if (falha) {
     console.error(`E2E FALHOU: ${falha instanceof Error ? falha.message : String(falha)}`);
     process.exit(1);

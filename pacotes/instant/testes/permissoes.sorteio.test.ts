@@ -2,14 +2,14 @@
 // Roda contra o app de TESTE (amigo-secreto-teste). Ver pacotes/instant/perms.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
-import { sendCommand } from "instant-commands/client";
-import { sorteio } from "../commands";
+import { sorteio } from "../schema";
 import {
   adminTeste,
   comoCliente,
   criarGrupoTeste,
   criarUsuario,
   entrar,
+  enviar,
   erroDe,
   limparTudo,
   novoPrefixo,
@@ -49,7 +49,7 @@ async function pedirSorteio(
   rodada: number,
   chave = `${grupoId}:${rodada}`,
 ): Promise<string> {
-  return sendCommand(u.db, sorteio, { rodada, chave, grupo: grupoId });
+  return enviar(u.db, sorteio, { rodada, grupo: grupoId }, { chave });
 }
 
 /** Como admin, marca o sorteio como failed e libera a chave (ruling do worker). */
@@ -397,7 +397,7 @@ describe("sorteio com erro, chave e limites", () => {
       ),
       "permission-denied",
     );
-    // O sendCommand grava `pending` e passa.
+    // O enviar grava `pending` e passa.
     const s = await pedirSorteio(O4, G4.grupoId, 1);
     const { sorteios } = await admin.query({ sorteios: { $: { where: { id: s } } } });
     expect(sorteios[0]!.status).toBe("pending");

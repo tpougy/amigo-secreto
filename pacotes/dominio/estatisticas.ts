@@ -1,5 +1,5 @@
 // Contador público de grupos organizados (landing page). Só o worker (admin) conta e grava;
-// ver worker/workflows/estatisticas.ts e a entidade `estatisticas` em pacotes/instant/schema.ts.
+// ver worker/crons.ts (cron `atualizar-estatisticas`) e a entidade `estatisticas` em pacotes/instant/schema.ts.
 
 /** Id fixo do registro único de `estatisticas`. */
 export const ESTATISTICAS_ID = "5e7a7157-0000-4000-8000-000000000001";

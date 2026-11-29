@@ -2,7 +2,8 @@
 // O `sorteioId` é visível aos membros (e escolhido pelo organizador no cliente), e os ids dos
 // participantes e as restrições também; com a seed = sorteioId qualquer um recalcularia os pares
 // offline com `dominio/sortear`, e o organizador poderia "garimpar" ids até gostar do resultado.
-// O segredo vive só no `dokku config` do `amigo-worker`. A seed nunca vai para log nem ow.db.
+// O segredo vive só no `dokku config` do `amigo-worker`. A seed nunca vai para log nem para os
+// passos gravados no Instant (`icSteps`).
 import { createHmac } from "node:crypto";
 
 /** Tamanho mínimo do segredo (32 bytes em hex, como gera `openssl rand -hex 32`). */

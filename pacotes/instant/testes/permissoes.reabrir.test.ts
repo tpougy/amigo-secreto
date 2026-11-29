@@ -2,13 +2,13 @@
 // de rodadas por abertura. Roda contra o app de TESTE (amigo-secreto-teste). Ver pacotes/instant/perms.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
-import { sendCommand } from "instant-commands/client";
-import { sorteio } from "../commands";
+import { sorteio } from "../schema";
 import {
   adminTeste,
   criarGrupoTeste,
   criarUsuario,
   entrar,
+  enviar,
   erroDe,
   limparTudo,
   novoPrefixo,
@@ -43,7 +43,7 @@ async function esperarTipo(p: Promise<unknown>, tipo: string) {
 }
 
 async function pedirSorteio(u: Usuario, grupoId: string, rodada: number): Promise<string> {
-  return sendCommand(u.db, sorteio, { rodada, chave: `${grupoId}:${rodada}`, grupo: grupoId });
+  return enviar(u.db, sorteio, { rodada, grupo: grupoId });
 }
 
 /** Simula o fim de um sorteio sem pares (só o estado do grupo), para avançar a rodada. */
@@ -97,7 +97,7 @@ describe("criar reabertura", () => {
     expect(reaberturas).toEqual([]);
   });
 
-  test("create direto com status done → permission-denied; sendCommand grava pending", async () => {
+  test("create direto com status done → permission-denied; enviar grava pending", async () => {
     await esperarTipo(
       O.db.transact(
         O.db.tx.reaberturas[id()]!

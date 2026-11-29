@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { i } from "@instantdb/core";
-import { defineCommand } from "./index";
 import { validateInput } from "./fields";
-import { sortear } from "../testes/sortear";
+import { ruleSpec, sortear } from "../testes/sortear";
 
 test("validateInput accepts a valid input", () => {
   expect(validateInput(sortear, { grupo: "g", rodada: 1, chave: "g:1" }, "client")).toEqual([]);
@@ -22,7 +21,7 @@ test("validateInput client mode requires link ids", () => {
 });
 
 test("validateInput accepts date as number, ISO string or Date", () => {
-  const c = defineCommand({
+  const c = ruleSpec({
     name: "d",
     entity: "ds",
     fields: { quando: i.date() },
@@ -34,7 +33,7 @@ test("validateInput accepts date as number, ISO string or Date", () => {
 });
 
 test("validateInput optional may be absent; boolean and json checked", () => {
-  const c = defineCommand({
+  const c = ruleSpec({
     name: "o",
     entity: "os",
     fields: { a: i.boolean().optional(), b: i.json() },
@@ -45,7 +44,7 @@ test("validateInput optional may be absent; boolean and json checked", () => {
 });
 
 test("a required json field accepts null; only undefined is missing", () => {
-  const c = defineCommand({
+  const c = ruleSpec({
     name: "j",
     entity: "js",
     fields: { payload: i.json(), name: i.string() },

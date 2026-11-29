@@ -6,22 +6,26 @@
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
     "./perms": "./src/perms.ts",
-    "./client": "./src/client.ts",
-    "./worker": "./src/worker/index.ts"
+    "./svelte": "./src/front/svelte.svelte.ts",
+    "./core": "./src/front/core.ts",
+    "./admin": "./src/admin/index.ts",
+    "./testing": "./src/admin/testing.ts"
   },
   "scripts": {
     "test:one": "bun --env-file=../../.env test",
-    "test": "tsc --noEmit -p . && bun --env-file=../../.env test src testes/integracao"
+    "test": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.readme.json && bun --env-file=../../.env test src testes/integracao"
   },
   "dependencies": {
-    "@instantdb/core": "1.0.67",
     "@instantdb/admin": "1.0.67",
-    "openworkflow": "0.11.0",
-    "@standard-schema/spec": "1.1.0"
+    "@instantdb/core": "1.0.67",
+    "@standard-schema/spec": "1.1.0",
+    "croner": "9.1.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "@types/bun": "1.4.5",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@instantdb/svelte": "1.0.67",
+    "svelte": "^5.57.3"
   }
 }

@@ -1,7 +1,5 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import type { Command } from "./command";
 import { CommandDefinitionError } from "./errors";
-import type { ResultOf } from "./types";
 
 export function isStandardSchema(x: unknown): x is StandardSchemaV1 {
   return (
@@ -16,16 +14,19 @@ export function isStandardSchema(x: unknown): x is StandardSchemaV1 {
 
 export type ResultIssue = { message: string; path?: readonly unknown[] };
 
-/** Validates synchronously against the command's Standard Schema; `i.json<T>()` and no `result` pass unchecked. */
-export function validateResult<C extends Command>(
-  command: C,
+/**
+ * Validates synchronously against the command's `result` when it is a Standard Schema; `i.json<T>()`
+ * and no `result` pass unchecked. `commandName` names the command in a definition error.
+ */
+export function validateResult(
+  commandName: string,
+  result: unknown,
   value: unknown,
-): { ok: true; value: ResultOf<C> } | { ok: false; issues: readonly ResultIssue[] } {
-  const spec = command.result;
-  if (!isStandardSchema(spec)) return { ok: true, value: value as ResultOf<C> };
-  const out = spec["~standard"].validate(value);
+): { ok: true; value: unknown } | { ok: false; issues: readonly ResultIssue[] } {
+  if (!isStandardSchema(result)) return { ok: true, value };
+  const out = result["~standard"].validate(value);
   if (out instanceof Promise) {
-    throw new CommandDefinitionError(command.name, ["result schema must validate synchronously"]);
+    throw new CommandDefinitionError(commandName, ["result schema must validate synchronously"]);
   }
   if (out.issues) {
     return {
@@ -36,5 +37,5 @@ export function validateResult<C extends Command>(
       })),
     };
   }
-  return { ok: true, value: out.value as ResultOf<C> };
+  return { ok: true, value: out.value };
 }

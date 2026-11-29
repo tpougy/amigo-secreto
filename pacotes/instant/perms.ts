@@ -6,14 +6,20 @@
 // `ruleParams.codigo`, o que impede enumerar grupos.
 //
 // As regras de `sorteios`, `reaberturas` e `pedidosExclusao` (e os lados reversos dos links deles
-// em `grupos` e `$users`, e os `$rateLimits` `sorteios`/`reaberturas`) saem dos commands
-// (commands.ts), via `mergePerms`.
+// em `grupos` e `$users`, os `$rateLimits` `sorteios`/`reaberturas` e as entidades do motor) saem
+// das declarações em schema.ts, via `perms()`.
+//
+// Travas (`locks: "grupo"` de `sorteio` e `reabertura`): enquanto um desses commands está aberto
+// (`pending`/`running`), o cliente não muda o que ele usa no grupo: participantes (entrar, sair,
+// remover), restrições e o status do grupo. O `deadline` (10 min) garante que a trava não fica presa.
 import type { InstantRules } from "@instantdb/core";
-import { mergePerms } from "instant-commands/perms";
-import { commands, emAberto } from "./commands";
-import type { AppSchema } from "./schema";
+import { perms, semCommandAberto } from "instant-commands/perms";
+import schema, { reabertura, sorteio, type AppSchema } from "./schema";
 
-export { emAberto };
+/** CEL "sem sorteio nem reabertura aberta" no grupo em `caminho` (a partir do `data` da regra). */
+function semTravas(caminho: string): string {
+  return `${semCommandAberto(sorteio, caminho)} && ${semCommandAberto(reabertura, caminho)}`;
+}
 
 const rules = {
   $rateLimits: {
@@ -38,14 +44,18 @@ const rules = {
       statusPermitido: "!('status' in request.modifiedFields) || newData.status == 'encerrado'",
       // `rodadaBase` só o worker grava (um valor alto liberaria rodadas além do limite).
       criadoAberto: "data.status == 'aberto' && data.rodadaAtual == 0 && data.rodadaBase == null",
+      // Encerrar o grupo espera o sorteio/a reabertura em curso (a reabertura o devolveria a `aberto`).
+      // (`semCommandAberto` pede um caminho até o grupo; aqui o `data` já é o grupo.)
+      statusSemTrava:
+        "!('status' in request.modifiedFields) || !('pending' in data.ref('sorteios.status') || 'running' in data.ref('sorteios.status') || 'pending' in data.ref('reaberturas.status') || 'running' in data.ref('reaberturas.status'))",
     },
     allow: {
       view: "ehOrganizador || ehMembro || temCodigo",
       create: "ehOrganizador && criadoAberto",
-      update: "ehOrganizador && !camposProtegidos && statusPermitido",
+      update: "ehOrganizador && !camposProtegidos && statusPermitido && statusSemTrava",
       delete: "ehOrganizador",
       // Os lados "filhos" (campos, participantes, restrições) têm as próprias regras de link;
-      // aqui só se protege a troca de organizador. `sorteios`/`reaberturas` vêm de `mergePerms`.
+      // aqui só se protege a troca de organizador. `sorteios`/`reaberturas` vêm de `perms()`.
       link: {
         organizador: "actions.data == 'create' && auth.id == linkedData.id",
         participantes: "true",
@@ -98,17 +108,24 @@ const rules = {
         "request.modifiedFields.all(f, f in ['apelido', 'perfilCompleto', 'viuParNaRodada', 'removido', 'removidoNaRodada']) && removidoSoTrue",
       soCamposDoOrganizador:
         "request.modifiedFields.all(f, f in ['removido', 'removidoNaRodada']) && removidoSoTrue",
-      // Ninguém entra enquanto um sorteio do grupo está aberto (`pending`/`running`; o worker
-      // também confere, em `gravar-pares`, que os participantes não mudaram desde o `carregar`).
-      semSorteioEmAndamento: `!${emAberto("grupo.sorteios.status")}`,
+      // Ninguém entra, sai nem é removido com um sorteio ou uma reabertura do grupo aberta.
+      semTravas: semTravas("grupo"),
+      // Apelido, perfil e `viuParNaRodada` não mexem no sorteio; `removido` mexe.
+      mudaRemovido: "'removido' in request.modifiedFields",
     },
     allow: {
       view: "ehMembro || ehOrganizador",
       // rateLimit primeiro: toda tentativa (inclusive negada) gasta um token.
       create:
-        "rateLimit.entrada.limit(auth.id) && ehProprio && chaveCerta && grupoAberto && semSorteioEmAndamento && (codigoCerto || ehOrganizador)",
-      update: "(ehProprio && soCamposDoProprio) || (ehOrganizador && soCamposDoOrganizador)",
-      delete: "ehOrganizador || (ehProprio && grupoAberto)",
+        "rateLimit.entrada.limit(auth.id) && ehProprio && chaveCerta && grupoAberto && semTravas && (codigoCerto || ehOrganizador)",
+      update:
+        "((ehProprio && soCamposDoProprio) || (ehOrganizador && soCamposDoOrganizador)) && (!mudaRemovido || semTravas)",
+      // O `delete` do organizador fica fora da trava: o servidor confere o `delete` de cada filho
+      // apagado em cascata (no estado anterior, sem como distinguir da remoção direta), e travá-lo
+      // impediria apagar o grupo com um command aberto. Por isso a remoção direta pelo organizador
+      // antes do sorteio (delete) não é travada aqui: o handler do sorteio continua conferindo
+      // que os participantes não mudaram (PARTICIPANTES_MUDARAM).
+      delete: "ehOrganizador || (ehProprio && grupoAberto && semTravas)",
       link: {
         grupo: "actions.data == 'create'",
         usuario: "actions.data == 'create' && auth.id == linkedData.id",
@@ -164,13 +181,16 @@ const rules = {
       ehOrganizador: "auth.id != null && auth.id in data.ref('grupo.organizador.id')",
       participantesDoGrupo:
         "size(data.ref('grupo.id')) == 1 && data.ref('grupo.id')[0] in data.ref('participanteA.grupo.id') && data.ref('grupo.id')[0] in data.ref('participanteB.grupo.id')",
+      semTravas: semTravas("grupo"),
     },
     allow: {
       view: "ehOrganizador",
-      create: "ehOrganizador && participantesDoGrupo",
-      update: "ehOrganizador",
+      create: "ehOrganizador && participantesDoGrupo && semTravas",
+      update: "ehOrganizador && semTravas",
       // Só o organizador. Os links participanteA/B não têm cascata: quem sai do grupo deixa a
-      // restrição órfã (ignorada pelo sorteio), sem precisar de permissão sobre ela.
+      // restrição órfã (ignorada pelo sorteio), sem precisar de permissão sobre ela. Sem trava: o
+      // grupo apagado apaga as restrições em cascata (ver `participantes.delete`), e tirar uma
+      // restrição durante o sorteio só a deixa de fora.
       delete: "ehOrganizador",
       // Links só na criação; para mudar, apaga-se a restrição e cria-se outra.
       link: {
@@ -188,9 +208,9 @@ const rules = {
       view: "auth.id != null && auth.id in data.ref('doador.usuario.id')",
       create: "false",
       update: "false",
-      // Só para a cascata de "organizador apaga o grupo" (ver `sorteio.allow.delete` em commands.ts).
+      // Só para a cascata de "organizador apaga o grupo" (ver `sorteio.allow.delete` em schema.ts).
       // Os links com o sorteio são o único bloqueio de cliente para `parSorteio` (o lado do
-      // sorteio é gerado por `mergePerms`, que não aceita regras de links alheios ao command).
+      // sorteio é gerado por `perms()`, que não aceita regras de links alheios ao command).
       delete: "auth.id != null && auth.id in data.ref('sorteio.grupo.organizador.id')",
       link: { sorteio: "false", doador: "false", receptor: "false" },
       unlink: { sorteio: "false", doador: "false", receptor: "false" },
@@ -229,22 +249,4 @@ const rules = {
   },
 } satisfies InstantRules<AppSchema>;
 
-// `$streams` é entidade de sistema fora do schema do app, então fica fora do `satisfies`.
-const regrasStreams = {
-  // Progresso do sorteio (`sorteio-<sorteioId>`): só o worker (admin) escreve; lê quem é membro
-  // ou organizador do grupo do sorteio.
-  $streams: {
-    bind: {
-      sorteioDoStream: "data.clientId.startsWith('sorteio-') ? data.clientId.substring(8) : ''",
-    },
-    allow: {
-      view:
-        "auth.id != null && (sorteioDoStream in auth.ref('$user.participacoes.grupo.sorteios.id') || sorteioDoStream in auth.ref('$user.gruposOrganizados.sorteios.id'))",
-      create: "false",
-      update: "false",
-      delete: "false",
-    },
-  },
-};
-
-export default { ...mergePerms(rules, commands), ...regrasStreams };
+export default perms(schema, rules);

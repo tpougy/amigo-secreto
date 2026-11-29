@@ -1,5 +1,6 @@
 // Cliente Instant único do SPA. Importe `db` daqui em qualquer rota ou componente.
-import { init } from "@instantdb/svelte";
+// O `init` do instant-commands é o do @instantdb/svelte (mesmos argumentos) mais `db.useCommand`.
+import { init } from "instant-commands/svelte";
 import {
   PUBLIC_INSTANT_API_URI,
   PUBLIC_INSTANT_APP_ID,

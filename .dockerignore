@@ -1,4 +1,4 @@
-# Contexto de build = repositório inteiro (worker/Dockerfile, mcp/Dockerfile e infra/painel/Dockerfile).
+# Contexto de build = repositório inteiro (worker/Dockerfile e mcp/Dockerfile).
 **/node_modules
 **/*.test.ts
 .git
