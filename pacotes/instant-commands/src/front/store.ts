@@ -134,12 +134,73 @@ function inputShape(spec: CommandSpecV2): Command {
 
 type Row = Record<string, any> & { id: string };
 
+/**
+ * The row a send creates (`data`) and its links, from the args: validates the input and computes the
+ * `unique` value. `null` when the input is invalid.
+ */
+export function commandCreate(
+  decl: CommandDecl<any>,
+  values: Record<string, unknown>,
+  now = Date.now(),
+): { data: Record<string, unknown>; links: Record<string, string> } | null {
+  const spec = decl.spec as CommandSpecV2;
+  if (validateInput(inputShape(spec), values, "client").length > 0) return null;
+  const data: Record<string, unknown> = { status: "pending", attempts: 0, createdAt: now };
+  const links: Record<string, string> = {};
+  for (const [k, a] of Object.entries(spec.args)) {
+    if (a instanceof LinkArg) links[k] = values[k] as string;
+    else if (values[k] !== undefined) data[k] = values[k];
+  }
+  if (decl.uniqueAttr) {
+    try {
+      data[decl.uniqueAttr] = uniqueValue(decl, values);
+    } catch {
+      return null;
+    }
+  }
+  return { data, links };
+}
+
+/** The message of a rejection: the declaration's `rejected` entry, or the default text. */
+export function rejectionMessage(decl: CommandDecl<any>, code: RejectedCode): string {
+  return (decl.spec as CommandSpecV2).rejected?.[code] ?? DEFAULT_REJECTED[code];
+}
+
+/** The view of a command row (`null`: no row) plus the send state. */
+export function viewOf<D extends CommandDecl<any>>(
+  decl: D,
+  r: Row | null,
+  o: { sending: boolean; rejected: Rejection | null; id: string | null },
+): CommandView<D> {
+  const spec = decl.spec as CommandSpecV2;
+  const status = (r?.status ?? null) as CommandStatusV2 | null;
+  const open = status === "pending" || status === "running";
+  let error: CommandView<D>["error"] = null;
+  if (r && (status === "failed" || status === "cancelled")) {
+    const code = (r.errorCode ?? "UNEXPECTED") as string;
+    error = { code: code as CommandErrorCode<D>, message: r.error ?? spec.errors?.[code] ?? spec.defaultErrorMessage };
+  }
+  return {
+    id: r?.id ?? o.id,
+    sending: o.sending,
+    rejected: o.rejected,
+    status,
+    phase: r?.phase ?? null,
+    result: (r?.result ?? null) as CommandResult<D> | null,
+    error,
+    open,
+    running: status === "running",
+    done: status === "done",
+    failed: status === "failed",
+    canSend: !open && !o.sending,
+  };
+}
+
 export function createCommandStore<D extends CommandDecl<any>>(
   o: { core: CoreLike; decl: D } & CommandStoreOptions<D>,
 ): CommandStore<D> {
   const { core, decl } = o;
   const spec = decl.spec as CommandSpecV2;
-  const shape = inputShape(spec);
   const listeners = new Set<(v: CommandView<D>) => void>();
 
   let latestMode = o.latest !== undefined;
@@ -153,36 +214,10 @@ export function createCommandStore<D extends CommandDecl<any>>(
   let unsubProbe: (() => void) | null = null; // watches a row whose send was reported `offline`
   let destroyed = false;
 
-  const message = (code: RejectedCode): string => spec.rejected?.[code] ?? DEFAULT_REJECTED[code];
-
-  function errorOf(r: Row | null): CommandView<D>["error"] {
-    if (!r || (r.status !== "failed" && r.status !== "cancelled")) return null;
-    const code = (r.errorCode ?? "UNEXPECTED") as string;
-    return {
-      code: code as CommandErrorCode<D>,
-      message: r.error ?? spec.errors?.[code] ?? spec.defaultErrorMessage,
-    };
-  }
+  const message = (code: RejectedCode): string => rejectionMessage(decl, code);
 
   function view(): CommandView<D> {
-    const r = shown;
-    const status = (r?.status ?? null) as CommandStatusV2 | null;
-    const open = status === "pending" || status === "running";
-    const sending = inflight > 0;
-    return {
-      id: r?.id ?? (latestMode ? null : sentId),
-      sending,
-      rejected,
-      status,
-      phase: r?.phase ?? null,
-      result: (r?.result ?? null) as CommandResult<D> | null,
-      error: errorOf(r),
-      open,
-      running: status === "running",
-      done: status === "done",
-      failed: status === "failed",
-      canSend: !open && !sending,
-    };
+    return viewOf(decl, shown, { sending: inflight > 0, rejected, id: latestMode ? null : sentId });
   }
 
   function emit() {
@@ -272,22 +307,9 @@ export function createCommandStore<D extends CommandDecl<any>>(
   async function send(args: CommandArgs<D>): Promise<void> {
     rejected = null;
     closeProbe();
-    const values = (args ?? {}) as Record<string, unknown>;
-    if (validateInput(shape, values, "client").length > 0) return reject("invalid");
-
-    const data: Record<string, unknown> = { status: "pending", attempts: 0, createdAt: Date.now() };
-    const links: Record<string, string> = {};
-    for (const [k, a] of Object.entries(spec.args)) {
-      if (a instanceof LinkArg) links[k] = values[k] as string;
-      else if (values[k] !== undefined) data[k] = values[k];
-    }
-    if (decl.uniqueAttr) {
-      try {
-        data[decl.uniqueAttr] = uniqueValue(decl, values);
-      } catch {
-        return reject("invalid");
-      }
-    }
+    const built = commandCreate(decl, (args ?? {}) as Record<string, unknown>);
+    if (!built) return reject("invalid");
+    const { data, links } = built;
 
     const rejectOffline = (o.offline ?? "reject") === "reject";
     if (rejectOffline && connectionStatus(core) !== "authenticated") return reject("offline");

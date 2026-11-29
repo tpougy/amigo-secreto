@@ -28,6 +28,11 @@ export type HandlerDef = {
   afterFailure?: (f: FailureInfo) => void | Promise<void>;
 };
 
+/** Type-only key: carries the command declaration a `HandlerDef` was built from (no runtime value). */
+export declare const HANDLER_DECL: unique symbol;
+/** A `HandlerDef` that remembers its declaration `D` (what `handler(decl, ...)` returns). */
+export type TypedHandlerDef<D> = HandlerDef & { readonly [HANDLER_DECL]?: D };
+
 export type StepCtx = {
   db: unknown;
   command: CommandRow;

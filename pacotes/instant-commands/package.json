@@ -10,11 +10,12 @@
     "./worker": "./src/worker/index.ts",
     "./svelte": "./src/front/svelte.svelte.ts",
     "./core": "./src/front/core.ts",
-    "./admin": "./src/admin/index.ts"
+    "./admin": "./src/admin/index.ts",
+    "./testing": "./src/admin/testing.ts"
   },
   "scripts": {
     "test:one": "bun --env-file=../../.env test",
-    "test": "tsc --noEmit -p . && bun --env-file=../../.env test src testes/integracao testes/v2/integracao"
+    "test": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.readme.json && bun --env-file=../../.env test src testes/integracao testes/v2/integracao"
   },
   "dependencies": {
     "@instantdb/admin": "1.0.67",

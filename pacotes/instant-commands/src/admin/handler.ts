@@ -4,7 +4,15 @@ import type { InstantAdminDatabase, InstantSchemaDef } from "@instantdb/admin";
 import type { CommandArgs, CommandDecl, CommandErrorCode, CommandResult, CommandSpecV2, DeclaredErrorCode } from "../define/types";
 import { uniqueValue } from "../define/unique";
 import { nextRun } from "../engine/cron";
-import { COMMIT, type CommitResult, type CronDef, type HandlerDef, type RunCtx, type StepFn } from "../engine/handler-def";
+import {
+  COMMIT,
+  type CommitResult,
+  type CronDef,
+  type HandlerDef,
+  type RunCtx,
+  type StepFn,
+  type TypedHandlerDef,
+} from "../engine/handler-def";
 import { resolveRetry, type RetryPolicy, type RetryPreset } from "../engine/retry";
 import type { CommandRow, EngineOp } from "../engine/store";
 import { CommandDefinitionError } from "../errors";
@@ -128,7 +136,7 @@ export function handler<D extends CommandDecl<any>, St extends Record<string, St
     /** Best-effort effects after the failure is written. */
     afterFailure?: (f: FailureInfoFor<D>) => void | Promise<void>;
   },
-): HandlerDef {
+): TypedHandlerDef<D> {
   const spec = decl.spec as CommandSpecV2;
   const problems = stepProblems(o.steps ?? {});
   if (o.queue && !Object.hasOwn(spec.args, o.queue.by)) problems.push(`queue.by: "${o.queue.by}" is not an arg`);
