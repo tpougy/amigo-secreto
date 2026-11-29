@@ -180,5 +180,6 @@
 	texto={textoRemocao(rodadaAtual, rodadaBase, status)}
 	rotuloConfirmar="Remover"
 	destrutivo
+	travas
 	aoConfirmar={remover}
 />

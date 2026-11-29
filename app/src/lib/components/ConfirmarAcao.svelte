@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Diálogo de confirmação reutilizável. Com `exigir`, o botão só habilita depois de digitar o texto
 	// exato (confirmação forte: "REFAZER", o título do grupo...). `aoConfirmar` pode ser assíncrono;
-	// se lançar, a mensagem aparece no diálogo e ele continua aberto.
+	// se lançar, a mensagem aparece no diálogo e ele continua aberto. Com `travas`, uma recusa de
+	// permissão vira a mensagem de sorteio/reabertura em andamento (ver `mensagemDeErro`).
 	import type { Snippet } from 'svelte';
 	import { mensagemDeErro } from '#lib/erros.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -17,6 +18,7 @@
 		exigir,
 		rotuloConfirmar = 'Confirmar',
 		destrutivo = false,
+		travas = false,
 		aoConfirmar,
 		children
 	}: {
@@ -26,6 +28,7 @@
 		exigir?: string;
 		rotuloConfirmar?: string;
 		destrutivo?: boolean;
+		travas?: boolean;
 		aoConfirmar: () => unknown | Promise<unknown>;
 		children?: Snippet;
 	} = $props();
@@ -51,7 +54,7 @@
 			await aoConfirmar();
 			aberto = false;
 		} catch (err) {
-			erro = mensagemDeErro(err);
+			erro = mensagemDeErro(err, { travas });
 		} finally {
 			ocupado = false;
 		}

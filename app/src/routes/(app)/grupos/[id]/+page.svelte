@@ -325,6 +325,7 @@
 			texto="Sua participação e as respostas do seu perfil neste grupo serão apagadas. Para voltar, basta usar o código de novo."
 			rotuloConfirmar="Sair do grupo"
 			destrutivo
+			travas
 			aoConfirmar={sairDoGrupo}
 		/>
 	{/if}

@@ -1,5 +1,5 @@
-// Schema do Instant (apps `amigo-secreto` e `amigo-secreto-teste`).
-// Aplicado com `infra/instant/instant-push.sh <prod|teste>`.
+// Schema do Instant (apps `amigo-secreto`, `amigo-secreto-teste` e `amigo-secreto-dev`).
+// Aplicado com `infra/instant/instant-push.sh <prod|teste>`; no app dev, pelo `bun run dev`.
 //
 // Os três commands (`sorteio`, `reabertura`, `exclusao-conta`) são declarados aqui, dentro do
 // `schema()` de `instant-commands`: dele saem as entidades `sorteios`, `reaberturas` e
@@ -18,6 +18,10 @@ const RECUSAS = {
   denied: "Você não tem permissão para fazer isso agora.",
   invalid: "Pedido inválido. Recarregue a página e tente de novo.",
 };
+
+// `EXPIRED` (passou o `deadline`): o motor grava e o front mostra esta mensagem.
+const EXPIROU =
+  "O pedido expirou antes de ser processado. Confira se o relógio do seu aparelho está certo e tente de novo.";
 
 // Pedidos de sorteio e de reabertura: 5 por hora por usuário (cobra também os negados).
 const CINCO_POR_HORA = {
@@ -80,6 +84,7 @@ export const sorteio = command({
     rateLimited: "Muitos pedidos de sorteio em pouco tempo. Tente de novo mais tarde.",
   },
   defaultErrorMessage: "Não foi possível concluir o sorteio. Tente de novo.",
+  expiredMessage: EXPIROU,
   deadline: "10m",
 });
 
@@ -118,6 +123,7 @@ export const reabertura = command({
     rateLimited: "Muitos pedidos de reabertura em pouco tempo. Tente de novo mais tarde.",
   },
   defaultErrorMessage: "Não foi possível reabrir o grupo. Tente de novo.",
+  expiredMessage: EXPIROU,
   deadline: "10m",
 });
 

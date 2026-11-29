@@ -97,7 +97,8 @@
 	);
 	const erroReabrir = $derived(erroReabertura(grupo.status, pedidoDe(reabertura, reaberturas), sorteadoEm));
 	let reabrirAberto = $state(false);
-	const restricoesEditaveis = $derived(!encerrado && estado.tipo !== 'andamento' && temRodada);
+	// Com sorteio ou reabertura aberta, as travas recusam mudar restrições (perms.ts): nem oferece.
+	const restricoesEditaveis = $derived(!encerrado && estado.tipo !== 'andamento' && !reabrindo && temRodada);
 	const ativosLista = $derived(participantes.filter((p) => !p.removido).map((p) => ({ id: p.id, apelido: p.apelido })));
 
 	let erroPedido = $state<string | null>(null);

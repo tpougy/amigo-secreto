@@ -11,7 +11,9 @@
 //
 // Travas (`locks: "grupo"` de `sorteio` e `reabertura`): enquanto um desses commands está aberto
 // (`pending`/`running`), o cliente não muda o que ele usa no grupo: participantes (entrar, sair,
-// remover), restrições e o status do grupo. O `deadline` (10 min) garante que a trava não fica presa.
+// remover), restrições e o status do grupo. O `deadline` (10 min) só conta a partir de quando o
+// worker começa o command: com o worker parado, um pedido `pending` segura a trava até o worker
+// voltar (e então expira ou roda). Um command `running` não passa dos 10 min.
 import type { InstantRules } from "@instantdb/core";
 import { perms, semCommandAberto } from "instant-commands/perms";
 import schema, { reabertura, sorteio, type AppSchema } from "./schema";
@@ -189,8 +191,9 @@ const rules = {
       update: "ehOrganizador && semTravas",
       // Só o organizador. Os links participanteA/B não têm cascata: quem sai do grupo deixa a
       // restrição órfã (ignorada pelo sorteio), sem precisar de permissão sobre ela. Sem trava: o
-      // grupo apagado apaga as restrições em cascata (ver `participantes.delete`), e tirar uma
-      // restrição durante o sorteio só a deixa de fora.
+      // grupo apagado apaga as restrições em cascata (ver `participantes.delete`). Tirar uma
+      // restrição durante o sorteio não a tira desse sorteio se o passo `carregar` já a leu (a
+      // leitura é memoizada, também numa reexecução); vale a partir do próximo sorteio. Como na v1.
       delete: "ehOrganizador",
       // Links só na criação; para mudar, apaga-se a restrição e cria-se outra.
       link: {
@@ -249,4 +252,13 @@ const rules = {
   },
 } satisfies InstantRules<AppSchema>;
 
-export default perms(schema, rules);
+// `$streams` (Instant Streams): o app não usa mais streams (a fase do sorteio saiu com a v1). Sem
+// regra o servidor já nega ao cliente (testado em permissoes.streams.test.ts), mas a negação fica
+// explícita. É entidade de sistema fora do schema do app, então fica fora do `satisfies`.
+const regrasStreams = {
+  $streams: {
+    allow: { view: "false", create: "false", update: "false", delete: "false" },
+  },
+};
+
+export default { ...perms(schema, rules), ...regrasStreams };

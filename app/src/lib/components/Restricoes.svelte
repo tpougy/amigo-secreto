@@ -64,7 +64,7 @@
 			);
 		} catch (err) {
 			[a, b, motivo] = [pa, pb, m];
-			erro = mensagemDeErro(err);
+			erro = mensagemDeErro(err, { travas: true });
 		} finally {
 			salvando = false;
 		}
@@ -75,7 +75,7 @@
 		try {
 			await db.transact(db.tx.restricoes[r.id]!.delete());
 		} catch (err) {
-			erro = mensagemDeErro(err);
+			erro = mensagemDeErro(err, { travas: true });
 		}
 	}
 </script>
