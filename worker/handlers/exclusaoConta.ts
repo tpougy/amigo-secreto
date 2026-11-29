@@ -4,7 +4,7 @@
 // antes do `done`: se esse passo esgotar as tentativas, o pedido fica `failed` e o reprocessamento
 // diário cria um novo. O pedido sobrevive ao usuário (sem cascata). Saídas de passo: só contagens.
 import { lookup } from "@instantdb/admin";
-import { handler, type Step } from "instant-commands/admin";
+import { handler, type Committed, type Step } from "instant-commands/admin";
 import { APELIDO_REMOVIDO, caminhoCapa, planoApagarConta, resumoPlano, type DadosConta } from "@amigo/dominio";
 import schema from "@amigo/instant";
 import "../commands-register";
@@ -83,7 +83,7 @@ function chunksDe(s: S, usuarioId: string, o: ReturnType<typeof planoApagarConta
  * termina; numa reexecução, as fatias já gravadas devolvem a saída registrada (mesma sequência de
  * nomes). A saída tem só contagens.
  */
-async function limparFatia(s: S, usuarioId: string): Promise<Fatia> {
+async function limparFatia(s: S, usuarioId: string): Promise<Committed<Fatia>> {
   const ops = planoApagarConta(await dadosDaConta(s, usuarioId));
   const chunks = ops.flatMap((o) => chunksDe(s, usuarioId, o));
   return s.commit(chunks.slice(0, fatia.ops), { resumo: resumoPlano(ops), mais: chunks.length > fatia.ops });
