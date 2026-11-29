@@ -19,7 +19,7 @@ export type HistoryOptions = {
   retentionDays?: number;
   /** Cron pattern, default `"0 5 * * *"`. */
   schedule?: string;
-  /** IANA time zone of the schedule, default UTC. */
+  /** IANA time zone of the schedule; default the process time zone (as in `cron()`). */
   timezone?: string;
 };
 

@@ -448,7 +448,7 @@ await db.startWorker({
 | --- | --- |
 | `retentionDays` | `30` (positive integer) |
 | `schedule` | `"0 5 * * *"` |
-| `timezone` | UTC |
+| `timezone` | the process time zone (as in `cron()`; UTC only if the process runs in UTC) |
 
 Invalid values throw `CommandDefinitionError` from `startWorker`, before anything starts. Pass
 `history: false` to not register it (then clean up yourself). Registering your own cron named

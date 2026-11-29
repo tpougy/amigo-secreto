@@ -71,4 +71,4 @@ git push origin main   # ou: infra/front.sh
 ## Enquanto isso
 
 - Login por magic code: `scripts/codigo-magico <email>` (ver `docs/README.md`).
-- Painel dos workflows: `scripts/painel`.
+- Estado dos commands: direto no Instant (entidades `sorteios`, `reaberturas`, `pedidosExclusao` e `icRuns`); o painel dos workflows saiu com o OpenWorkflow.

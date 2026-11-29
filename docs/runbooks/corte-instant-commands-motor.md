@@ -242,7 +242,7 @@ ssh vps-mercurio dokku storage:unmount amigo-worker /var/lib/dokku/data/storage/
 ssh vps-mercurio sudo rm -rf /var/lib/dokku/data/storage/amigo-workflows
 ```
 
-(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte feito em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte remova do script o bloco do volume `amigo-workflows`. Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
+(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte feito em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte apague do script a linha `VOL_WORKER=amigo-workflows` (o `app_base` aceita app sem volume; o comentário acima dela pode ir junto). Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
 
 ## Rollback
 
@@ -259,6 +259,8 @@ infra/front.sh
 
 - O `OW_DB` foi removido da configuração no passo 4: o worker antigo precisa dele. Antes do deploy do rollback: `ssh vps-mercurio dokku config:set --no-restart amigo-worker OW_DB=<caminho anterior do ow.db, ex.: /data/ow.db>` (confira o valor no `docker inspect`/histórico do runbook de 2026-11-25 e na seção "Execução" abaixo, onde ele deve ter sido anotado antes do `unset`). **Anote o valor antes de dar o `config:unset` no passo 4.**
 - O `checks:disable` pode ficar.
+- **As regras do Instant ficam como estão** (as da v2): as travas de sorteio/reabertura em participantes, restrições e status do grupo, e o bloco `$streams` que nega tudo ao cliente. O front antigo lê a fase do sorteio por stream, mas tem fallback pelo `status`: com o `$streams` negado ele só deixa de mostrar a fase.
+- **Não** rode `infra/instant/instant-push.sh prod --yes` (nem a CLI com `--yes`) a partir do commit antigo: o push aplica o schema e as regras do arquivo inteiros, então apagaria os atributos e as entidades da v2 (`icSteps`, `icRuns`, `icSchedules`, `icWorker`, `availableAt`, `errorCode`...) com os dados deles e trocaria as regras pelas antigas. O rollback não mexe no Instant.
 - Command criado depois do corte e ainda `pending`/`running` pode não ser reconhecido pelo worker antigo; confira com a contagem do passo 2 e decida com o Thomaz.
 - O próximo push na `main` republica o que estiver na `main` (Workers Builds). Se o merge do passo 10 já foi feito, o front novo volta por cima do rollback: reverta a `main` (ou pause o Workers Builds) antes de qualquer push.
 - Se for preciso, restaure o backup do passo 1 pelo runbook de backup do repositório da VPS.
