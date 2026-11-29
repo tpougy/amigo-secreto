@@ -90,4 +90,35 @@ describe("commandStore do sorteio no app de teste", () => {
       }
     });
   }, 60_000);
+  test("EXPIRED: sorteio e reabertura expirados mostram a mensagem em português (também com a linha gravada no padrão em inglês)", async () => {
+    const org = await criarUsuario(prefixo);
+    const { grupoId } = await criarGrupoTeste(org);
+    const admin = adminTeste();
+    const sorteioId = id();
+    const reaberturaId = id();
+    const ingles = "The request expired before it could run. Check your device clock and try again.";
+    const falha = { status: "failed", errorCode: "EXPIRED", error: ingles, attempts: 1, createdAt: Date.now(), finishedAt: Date.now() };
+    await admin.transact([
+      admin.tx.sorteios[sorteioId]!
+        .create({ ...falha, rodada: 1, chave: `${grupoId}:1:erro:${sorteioId}` })
+        .link({ grupo: grupoId }),
+      admin.tx.reaberturas[reaberturaId]!.create(falha).link({ grupo: grupoId }),
+    ]);
+    const esperado = {
+      code: "EXPIRED",
+      message: "O pedido expirou antes de ser processado. Confira se o relógio do seu aparelho está certo e tente de novo.",
+    };
+    await comoCliente(org, async (db) => {
+      const sorteio = db.commandStore("sorteio", { latest: { grupo: grupoId } });
+      const reabertura = db.commandStore("reabertura", { latest: { grupo: grupoId } });
+      try {
+        await esperarAte(async () => sorteio.current().status === "failed" && reabertura.current().status === "failed", 10_000);
+        expect(sorteio.current()).toMatchObject({ id: sorteioId, failed: true, error: esperado });
+        expect(reabertura.current()).toMatchObject({ id: reaberturaId, failed: true, error: esperado });
+      } finally {
+        sorteio.destroy();
+        reabertura.destroy();
+      }
+    });
+  }, 60_000);
 });

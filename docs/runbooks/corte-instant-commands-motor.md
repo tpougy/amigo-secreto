@@ -242,7 +242,7 @@ ssh vps-mercurio dokku storage:unmount amigo-worker /var/lib/dokku/data/storage/
 ssh vps-mercurio sudo rm -rf /var/lib/dokku/data/storage/amigo-workflows
 ```
 
-(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte feito em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte remova do script o bloco do volume `amigo-workflows`. Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
+(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte feito em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte apague do script a linha `VOL_WORKER=amigo-workflows` (o `app_base` aceita app sem volume; o comentário acima dela pode ir junto). Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
 
 ## Rollback
 
@@ -259,6 +259,8 @@ infra/front.sh
 
 - O `OW_DB` foi removido da configuração no passo 4: o worker antigo precisa dele. Antes do deploy do rollback: `ssh vps-mercurio dokku config:set --no-restart amigo-worker OW_DB=<caminho anterior do ow.db, ex.: /data/ow.db>` (confira o valor no `docker inspect`/histórico do runbook de 2026-11-25 e na seção "Execução" abaixo, onde ele deve ter sido anotado antes do `unset`). **Anote o valor antes de dar o `config:unset` no passo 4.**
 - O `checks:disable` pode ficar.
+- **As regras do Instant ficam como estão** (as da v2): as travas de sorteio/reabertura em participantes, restrições e status do grupo, e o bloco `$streams` que nega tudo ao cliente. O front antigo lê a fase do sorteio por stream, mas tem fallback pelo `status`: com o `$streams` negado ele só deixa de mostrar a fase.
+- **Não** rode `infra/instant/instant-push.sh prod --yes` (nem a CLI com `--yes`) a partir do commit antigo: o push aplica o schema e as regras do arquivo inteiros, então apagaria os atributos e as entidades da v2 (`icSteps`, `icRuns`, `icSchedules`, `icWorker`, `availableAt`, `errorCode`...) com os dados deles e trocaria as regras pelas antigas. O rollback não mexe no Instant.
 - Command criado depois do corte e ainda `pending`/`running` pode não ser reconhecido pelo worker antigo; confira com a contagem do passo 2 e decida com o Thomaz.
 - O próximo push na `main` republica o que estiver na `main` (Workers Builds). Se o merge do passo 10 já foi feito, o front novo volta por cima do rollback: reverta a `main` (ou pause o Workers Builds) antes de qualquer push.
 - Se for preciso, restaure o backup do passo 1 pelo runbook de backup do repositório da VPS.
@@ -281,3 +283,17 @@ infra/front.sh
 - Passo 9 (`amigo-painel`): `apps:destroy --force` (sem prompt); `apps:list` sem `amigo-painel`. O app não tinha domínio próprio (nada a fazer na Cloudflare). O destroy desligou o painel do `instant-db` (o `instant` segue ligado e rodando) e não apagou o diretório do volume `amigo-workflows` (o `ow.db` continua lá, montado no `amigo-worker`).
 - Passo 10 (merge/push): `git merge --no-ff` (em vez do `--ff-only` do roteiro, por instrução do Thomaz) e `git push origin main`; SHA no relatório do corte.
 - Passo 11 (data real do corte e do desmonte): corte em 2026-11-28; desmontar o volume `amigo-workflows` a partir de **2026-12-28** (comentário de `infra/dokku/provisionar.sh` atualizado).
+
+## Execução pós-corte (2026-11-29)
+
+(Só contagens e status. Correções pós-corte da branch `fix/pos-corte-motor`, publicadas por um agente com autorização explícita do Thomaz até o merge; horários em UTC.)
+
+- Commit publicado: `c662a34` (rollback do worker: `4d64ef7`, a `main` do corte).
+- Pré-checagem (contagens antes): `sorteios` total 1 (`done` 1), `reaberturas` 0, `pedidosExclusao` 0; nenhum `pending`/`running` (sem execução da v2 antiga a retomar com os nomes de passo novos da `exclusao-conta`).
+- Push do Instant: push 1 com "No schema changes to apply!" e "Permissions updated!" (a negação explícita de `$streams`); push 2 com "No schema changes to apply!" e "No perms changes to apply!".
+- `provisionar.sh`: 1 mudança (`config:set NODE_ENV` em `amigo-worker`); o resto `ok`.
+- Worker: deploy ok (~03:15), `Running: true`, container com `GIT_REV=c662a34` e `NODE_ENV=production`; log `ic.worker.started` com `entities: 3`, `crons: 3`, zero linhas de erro.
+- MCP: deploy ok, `Running: true`, `mcp.iniciado` sem erros.
+- Front: `infra/front.sh` ok (19 arquivos novos); `GET /` e um asset do bundle em `amigo.tpou.gy`: HTTP 200.
+- E2E `--alvo producao`: exit 0; sorteio, reabertura, rodada 2 e `exclusao-conta` `done` (~0,3-0,4 s cada); restos da conta excluída todos 0; sobras todas 0. Contagens depois iguais às de antes; log do worker com 4 `ic.command.done` e sem erros.
+- Merge: `git merge --no-ff fix/pos-corte-motor` na `main` e `git push origin main`; SHA no relatório do deploy.

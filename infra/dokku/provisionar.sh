@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provisiona na VPS os apps Dokku `amigo-worker` (volume `amigo-workflows`) e
+# Provisiona na VPS os apps Dokku `amigo-worker` (volume `amigo-workflows`, opcional) e
 # `amigo-mcp` (volume `amigo-mcp-data`, domínio amigo-mcp.app.tpou.gy com Let's Encrypt).
 # Idempotente: cada passo confere o estado antes de mudar; a última linha diz quantas mudanças houve.
 # Segredos (app_id/admin_token do Instant de produção) são lidos na própria VPS de
@@ -17,8 +17,10 @@ set -euo pipefail
 
 # Volume do SQLite do OpenWorkflow (worker v1). O worker v2 não o usa (estado no Instant), mas ele
 # fica montado até 30 dias depois do corte para a v2 (corte feito em 2026-11-28 → desmontar a
-# partir de 2026-12-28), como cópia de segurança do histórico.
-VOL=amigo-workflows
+# partir de 2026-12-28), como cópia de segurança do histórico. Para desmontar: apague a linha
+# abaixo (o script deixa de criar e de montar o volume; ele não desmonta sozinho) e rode o
+# `storage:unmount` do runbook (docs/runbooks/corte-instant-commands-motor.md, passo 11).
+VOL_WORKER=amigo-workflows
 UID_BUN=1000:1000 # usuário `bun` da imagem oven/bun
 MUDANCAS=0
 
@@ -60,10 +62,10 @@ volume() {
   fi
 }
 
-# app_base <app> <dir> <volume>: app com build por Dockerfile (contexto = repositório inteiro)
-# em <dir>/Dockerfile e o volume montado em /data.
+# app_base <app> <dir> [volume]: app com build por Dockerfile (contexto = repositório inteiro)
+# em <dir>/Dockerfile e, se houver volume (não vazio), ele montado em /data.
 app_base() {
-  local app=$1 dir=$2 vol=$3
+  local app=$1 dir=$2 vol=${3:-}
   if dokku apps:exists "$app" >/dev/null 2>&1; then ok "app"; else
     dokku apps:create "$app" >/dev/null
     mudou "apps:create"
@@ -78,7 +80,9 @@ app_base() {
     dokku builder-dockerfile:set "$app" dockerfile-path "$dir/Dockerfile" >/dev/null
     mudou "dockerfile-path $dir/Dockerfile"
   fi
-  if dokku storage:list "$app" 2>/dev/null | grep -q "/var/lib/dokku/data/storage/$vol:/data"; then
+  if [ -z "$vol" ]; then
+    ok "sem volume"
+  elif dokku storage:list "$app" 2>/dev/null | grep -q "/var/lib/dokku/data/storage/$vol:/data"; then
     ok "volume $vol em /data"
   else
     dokku storage:mount "$app" "$vol" --container-dir /data >/dev/null
@@ -86,9 +90,9 @@ app_base() {
   fi
 }
 
-volume "$VOL"
+if [ -n "${VOL_WORKER:-}" ]; then volume "$VOL_WORKER"; fi
 echo "== amigo-worker (processo worker, sem web)"
-app_base amigo-worker worker "$VOL"
+app_base amigo-worker worker "${VOL_WORKER:-}"
 if [ "$(rep proxy amigo-worker proxy-enabled)" = false ]; then ok "proxy desligado"; else
   dokku proxy:disable amigo-worker >/dev/null
   mudou "proxy:disable"
@@ -115,7 +119,9 @@ if [ "$ESCALA" = "web=0 worker=1" ]; then ok "escala web=0 worker=1"; else
   dokku ps:scale --skip-deploy amigo-worker web=0 worker=1 >/dev/null
   mudou "ps:scale web=0 worker=1 (antes: ${ESCALA:-vazio})"
 fi
-cfg amigo-worker INSTANT_API_URI=https://instant.tpou.gy DO_NOT_TRACK=1
+# NODE_ENV também vem do ENV do worker/Dockerfile; aqui fica explícito (fora de produção o motor
+# reexecuta cada run duas vezes para checar determinismo).
+cfg amigo-worker INSTANT_API_URI=https://instant.tpou.gy DO_NOT_TRACK=1 NODE_ENV=production
 # Segredos: lidos aqui, na VPS, e comparados/gravados sem ecoar valores.
 SEGREDOS=/root/instant-apps/amigo-secreto.env
 app_id=$(grep -m1 '^app_id=' "$SEGREDOS" | cut -d= -f2-)

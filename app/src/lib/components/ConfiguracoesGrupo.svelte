@@ -377,6 +377,7 @@
 	titulo="Encerrar o grupo?"
 	texto="O grupo fica só para consulta: ninguém mais entra, sorteia ou refaz o sorteio. Não dá para reabrir."
 	rotuloConfirmar="Encerrar grupo"
+	travas
 	aoConfirmar={encerrar}
 />
 <ConfirmarAcao

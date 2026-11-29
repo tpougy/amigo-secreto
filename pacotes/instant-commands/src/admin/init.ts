@@ -14,7 +14,8 @@ export type SchemaWithCommands = InstantSchemaDef<any, any, any> & { commands: R
 export type AdminWorkerOptions = WorkerOptions & {
   /**
    * The built-in `ic-history-cleanup` cron (old `icSteps` and finished `icRuns`; never commands).
-   * Options override the defaults (30 days, `"0 5 * * *"`, UTC); `false` does not register it.
+   * Options override the defaults (30 days, `"0 5 * * *"`, the process time zone like `cron()`);
+   * `false` does not register it.
    */
   history?: false | HistoryOptions;
   /** SIGTERM/SIGINT → `stopWorker()`, then exit 0 (even if stopping fails). Default true. */

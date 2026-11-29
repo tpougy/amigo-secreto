@@ -31,4 +31,4 @@ bun run test                       # todos os pacotes, em série
 bun run dev                        # push de schema no app dev + worker + vite (Ctrl+C encerra)
 ```
 
-Há dois apps Instant: `amigo-secreto` (produção) e `amigo-secreto-teste`; os testes só usam o de teste. `bun run dev` usa só o app de desenvolvimento `amigo-secreto-dev` (credenciais `INSTANT_DEV_*`; `SORTEIO_SEGREDO` vem do ambiente ou é gerado por sessão; o worker guarda o estado no próprio Instant); o login Google pode não estar configurado nele. Deploy, e2e e segredos: `docs/README.md`.
+Há três apps Instant: `amigo-secreto` (produção), `amigo-secreto-teste` (os testes só usam este) e `amigo-secreto-dev` (desenvolvimento). `bun run dev` usa só o app de desenvolvimento (credenciais `INSTANT_DEV_*`; o worker recebe sempre um `SORTEIO_SEGREDO` aleatório gerado a cada sessão, nunca o do ambiente; o worker guarda o estado no próprio Instant); o login Google pode não estar configurado nele. Deploy, e2e e segredos: `docs/README.md`.
