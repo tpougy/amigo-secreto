@@ -232,8 +232,8 @@ O Workers Builds publica `app/` da `main`, que é o mesmo front já no ar. Se al
 
 O volume e o `ow.db` ficam como cópia de segurança do histórico do OpenWorkflow e como base do rollback.
 
-- **Data real do corte:** `____-__-__` (preencher na execução).
-- **Desmontar a partir de:** `____-__-__` (corte + 30 dias).
+- **Data real do corte:** `2026-11-28` (noite de 28/11 em BRT; 2026-11-29 ~02:40-02:50 UTC).
+- **Desmontar a partir de:** `2026-12-28` (corte + 30 dias).
 
 Nessa data, com ok do Thomaz:
 
@@ -242,7 +242,7 @@ ssh vps-mercurio dokku storage:unmount amigo-worker /var/lib/dokku/data/storage/
 ssh vps-mercurio sudo rm -rf /var/lib/dokku/data/storage/amigo-workflows
 ```
 
-(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte previsto em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte remova do script o bloco do volume `amigo-workflows`. Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
+(confira o ponto de montagem com `dokku storage:report amigo-worker` antes). **Junto**, atualize o comentário datado em `infra/dokku/provisionar.sh` (hoje: "corte feito em 2026-11-28 → desmontar a partir de 2026-12-28") para a data real, e depois do desmonte remova do script o bloco do volume `amigo-workflows`. Se o corte atrasar, atualize a data do comentário no mesmo commit do corte.
 
 ## Rollback
 
@@ -263,20 +263,21 @@ infra/front.sh
 - O próximo push na `main` republica o que estiver na `main` (Workers Builds). Se o merge do passo 10 já foi feito, o front novo volta por cima do rollback: reverta a `main` (ou pause o Workers Builds) antes de qualquer push.
 - Se for preciso, restaure o backup do passo 1 pelo runbook de backup do repositório da VPS.
 
-## Execução de AAAA-MM-DD
+## Execução de 2026-11-28
 
-(Preencher durante a execução: **só contagens e status**, nunca ids, e-mails ou tokens.)
+(Só contagens e status. Executado de ponta a ponta por um agente com autorização explícita do Thomaz para o roteiro inteiro; horários em UTC, 2026-11-29.)
 
-- Commit publicado: 
-- Valor de `OW_DB` antes do unset (para o rollback): 
-- Passo 1 (backup): 
-- Passo 2 (contagens antes): 
-- Passo 3 (diff do push 1; push 2; contagens depois): 
-- Passo 4 (provisionar; unset; NODE_ENV): 
-- Passo 5 (log `ic.worker.started`, retomada): 
-- Passo 6 (MCP): 
-- Passo 7 (front): 
-- Passo 8 (e2e; conferência manual): 
-- Passo 9 (`amigo-painel`): 
-- Passo 10 (merge/push): 
-- Passo 11 (data real do corte e do desmonte): 
+- Commit publicado: `cec08f3` (rollback: `04944c7`, ancestral confirmado).
+- Valor de `OW_DB` antes do unset (para o rollback): `/data/ow.db`.
+- Passo 0: árvore limpa; suítes verdes (instant-commands 363, instant 119, worker 33, app 97 + `check` 0 erros, mcp 22); as duas imagens Docker construíram.
+- Passo 1 (backup): `postgres/postgres-instant-db-2026-11-29-02-42-13.tgz.gpg`, 4.137.006 bytes, 02:42 UTC. Decifrou (gpg) e abriu (tar) sem erro; `pg_restore -l` lista o sumário (909 entradas TOC, 116 `TABLE DATA`, igual à referência do runbook da VPS); temporário apagado. **Adaptação:** sem `aws` no PATH da VPS, usado o procedimento do runbook de backup do repo da VPS (função `s3` via `dokku/s3backup`, `gpg --passphrase-file`, `pg_restore` do `postgres:18.6` em container); o objeto é um `.tgz.gpg` com `backup/export` dentro, não um `.pgdump` direto.
+- Passo 2 (contagens antes): `sorteios`, `reaberturas` e `pedidosExclusao` com total 0 (nenhum `pending`/`running`).
+- Passo 3 (diff do push 1; push 2; contagens depois): push 1 só com adições no schema: namespaces `icSteps`, `icRuns`, `icSchedules`, `icWorker` (com atributos); em `sorteios`/`reaberturas`/`pedidosExclusao` os atributos `availableAt`, `runAt`, `phase`, `errorCode`, `version`, `deadlineAt`, `cancelRequested`; índices em `createdAt` das três. Nenhuma remoção de atributo/entidade. Perms: a CLI só imprime "Permissions updated!" (não mostra diff de regras); conferido pelo `git diff 04944c7 HEAD -- pacotes/instant/perms.ts` que a única regra de topo removida é `$streams`. Push 2: "No schema changes to apply!" e "No perms changes to apply!". Contagens depois: iguais (total 0 nas três).
+- Passo 4 (provisionar; unset; NODE_ENV): `provisionar.sh` com 1 mudança (`checks:disable` em `amigo-worker`), sem menção ao `amigo-painel`. `OW_DB` removido (`config:keys` sem ele); `checks:report`: disabled `_all_`. `config:get NODE_ENV` vazio; confirmado no container depois do deploy: `NODE_ENV=production` (vem do Dockerfile).
+- Passo 5 (log `ic.worker.started`, retomada): deploy ok, `Running: true`, container com `GIT_REV=cec08f3`. Log: `ic.worker.started` com `entities: 3`, `crons: 3` (o log só mostra as contagens; os nomes conferidos em `icSchedules`: `atualizar-estatisticas`, `ic-history-cleanup`, `reprocessar-exclusoes`), 1 `icWorker` com heartbeat recente, primeiro cron `atualizar-estatisticas` concluído. Zero linhas de erro. Nada a retomar (0 abertos).
+- Passo 6 (MCP): deploy ok, `Running: true`, log `mcp.iniciado` sem erros.
+- Passo 7 (front): `infra/front.sh` ok (17 arquivos novos, `amigo.tpou.gy`); `GET /` e um asset do bundle: HTTP 200.
+- Passo 8 (e2e; conferência manual): 8.1 e2e `--alvo producao` exit 0 (sorteio, reabertura e rodada 2 `done` em ~0,3 s cada), sobras todas 0, worker `Running: true`, contagens de novo 0, log do worker sem erros (3 `ic.command.done`). **8.2 PENDENTE para o Thomaz** (o agente não clica num navegador; os passos 9 e 10 seguiram pela autorização dada).
+- Passo 9 (`amigo-painel`): `apps:destroy --force` (sem prompt); `apps:list` sem `amigo-painel`. O app não tinha domínio próprio (nada a fazer na Cloudflare). O destroy desligou o painel do `instant-db` (o `instant` segue ligado e rodando) e não apagou o diretório do volume `amigo-workflows` (o `ow.db` continua lá, montado no `amigo-worker`).
+- Passo 10 (merge/push): `git merge --no-ff` (em vez do `--ff-only` do roteiro, por instrução do Thomaz) e `git push origin main`; SHA no relatório do corte.
+- Passo 11 (data real do corte e do desmonte): corte em 2026-11-28; desmontar o volume `amigo-workflows` a partir de **2026-12-28** (comentário de `infra/dokku/provisionar.sh` atualizado).

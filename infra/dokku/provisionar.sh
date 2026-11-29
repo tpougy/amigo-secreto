@@ -16,8 +16,8 @@ ssh "$HOST" 'bash -s' <<'REMOTO'
 set -euo pipefail
 
 # Volume do SQLite do OpenWorkflow (worker v1). O worker v2 não o usa (estado no Instant), mas ele
-# fica montado até 30 dias depois do corte para a v2 (corte previsto em 2026-11-28 → desmontar a
-# partir de 2026-12-28; trocar a data se o corte atrasar), como cópia de segurança do histórico.
+# fica montado até 30 dias depois do corte para a v2 (corte feito em 2026-11-28 → desmontar a
+# partir de 2026-12-28), como cópia de segurança do histórico.
 VOL=amigo-workflows
 UID_BUN=1000:1000 # usuário `bun` da imagem oven/bun
 MUDANCAS=0
