@@ -7,7 +7,9 @@
     "./schema": "./src/schema.ts",
     "./perms": "./src/perms.ts",
     "./client": "./src/client.ts",
-    "./worker": "./src/worker/index.ts"
+    "./worker": "./src/worker/index.ts",
+    "./svelte": "./src/front/svelte.svelte.ts",
+    "./core": "./src/front/core.ts"
   },
   "scripts": {
     "test:one": "bun --env-file=../../.env test",
