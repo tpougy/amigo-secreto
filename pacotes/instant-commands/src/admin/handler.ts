@@ -6,6 +6,7 @@ import { uniqueValue } from "../define/unique";
 import { nextRun } from "../engine/cron";
 import {
   COMMIT,
+  isCommitResult,
   type CommitResult,
   type CronDef,
   type HandlerDef,
@@ -15,7 +16,8 @@ import {
 } from "../engine/handler-def";
 import { resolveRetry, type RetryPolicy, type RetryPreset } from "../engine/retry";
 import type { CommandRow, EngineOp } from "../engine/store";
-import { CommandDefinitionError } from "../errors";
+import { CommandDefinitionError, CommandResultError } from "../errors";
+import { isStandardSchema, validateResult } from "../result";
 import type { Register } from "./index";
 
 /** The schema registered with `declare module "instant-commands/admin" { interface Register { schema: ... } }`. */
@@ -102,16 +104,49 @@ export function done<R>(ops: unknown[], result: R): Finished<R> {
 /**
  * The engine's `schedule.after` knows only entity and args; a target that declares `unique`
  * also needs its unique value (the attribute is required), computed here from the declaration.
- * The op is completed in place: the engine recognizes its own ops by identity.
+ * The op is completed in place: the engine recognizes its own ops by identity. Args the unique
+ * value refuses are a handler bug: `CommandDefinitionError`, which fails without retry.
+ * `wrapStep` (result validation) also applies to one-off `ctx.step(name, fn)` steps.
  */
-function withUniqueSchedule<C extends Pick<RunCtx, "schedule">>(ctx: C): C {
+function wrapCtx<C extends Pick<RunCtx, "schedule" | "step">>(ctx: C, wrapStep: (fn: StepFn) => StepFn = (f) => f): C {
   const after: RunCtx["schedule"]["after"] = (when, cmd, args, o) => {
     const op = ctx.schedule.after(when, cmd, args, o) as Extract<EngineOp, { op: "createCommand" }>;
     const decl = cmd as Partial<CommandDecl<any>>;
-    if (decl.uniqueAttr && decl.spec) op.data.uniqueValue = uniqueValue(decl as CommandDecl<any>, args);
+    if (decl.uniqueAttr && decl.spec) {
+      try {
+        op.data.uniqueValue = uniqueValue(decl as CommandDecl<any>, args);
+      } catch (e) {
+        throw new CommandDefinitionError(decl.name ?? cmd.entity, [`schedule.after: ${(e as Error).message}`]);
+      }
+    }
     return op;
   };
-  return { ...ctx, schedule: { ...ctx.schedule, after } };
+  const step: RunCtx["step"] = (name, fn, ...args) => ctx.step(name, wrapStep(fn), ...args);
+  return { ...ctx, step, schedule: { ...ctx.schedule, after } };
+}
+
+/**
+ * With a Standard Schema `result`, the value of every `done` (a step's `s.done`, or what `run`
+ * returns) is validated before the engine writes it; an invalid one throws `CommandResultError`
+ * (the engine fails UNEXPECTED without retry and logs `ic.invalid_result`). The validated
+ * output (after the schema's transforms) is what gets written.
+ */
+function resultChecker(decl: CommandDecl<any>): ((ret: unknown, implicit: boolean) => unknown) | null {
+  const spec = decl.spec as CommandSpecV2;
+  if (!isStandardSchema(spec.result)) return null;
+  const shape = { name: decl.name, result: spec.result } as unknown as Parameters<typeof validateResult>[0];
+  const check = (value: unknown) => {
+    const r = validateResult(shape, value);
+    if (!r.ok) throw new CommandResultError(r.issues);
+    return r.value;
+  };
+  return (ret, implicit) => {
+    if (isCommitResult(ret)) {
+      if (ret[COMMIT] !== "done") return ret;
+      return { ...ret, output: check(ret.output) };
+    }
+    return implicit ? check(ret) : ret;
+  };
 }
 
 function stepProblems(steps: Record<string, unknown>): string[] {
@@ -148,20 +183,30 @@ export function handler<D extends CommandDecl<any>, St extends Record<string, St
     problems.push(`retry: ${(e as Error).message}`);
   }
   if (problems.length > 0) throw new CommandDefinitionError(decl.name, problems);
+  const checker = resultChecker(decl);
+  const wrapStep = (fn: StepFn): StepFn =>
+    checker ? async (s, ...a) => checker(await fn(s, ...a), false) : fn;
+  const steps: Record<string, StepFn> = {};
+  for (const [k, fn] of Object.entries(o.steps ?? {})) steps[k] = wrapStep(fn as unknown as StepFn);
+  const run = o.run as unknown as HandlerDef["run"];
   return {
     command: {
       name: decl.name,
       entity: decl.entity,
       errors: { ...(spec.errors ?? {}) },
       defaultErrorMessage: spec.defaultErrorMessage,
+      ...(spec.expiredMessage !== undefined ? { expiredMessage: spec.expiredMessage } : {}),
       ...(decl.uniqueAttr ? { uniqueAttr: decl.uniqueAttr } : {}),
       ...(decl.deadlineMs != null ? { deadlineMs: decl.deadlineMs } : {}),
       maxQueueAgeMs: decl.maxQueueAgeMs,
     },
     retry: retry!,
     ...(o.queue ? { queueBy: o.queue.by } : {}),
-    steps: { ...o.steps } as unknown as Record<string, StepFn>,
-    run: (ctx, args) => (o.run as unknown as HandlerDef["run"])(withUniqueSchedule(ctx), args),
+    steps,
+    run: async (ctx, args) => {
+      const ret = await run(wrapCtx(ctx, wrapStep), args);
+      return checker ? checker(ret, true) : ret;
+    },
     ...(o.onFailure ? { onFailure: o.onFailure as unknown as HandlerDef["onFailure"] } : {}),
     ...(o.afterFailure ? { afterFailure: o.afterFailure as unknown as HandlerDef["afterFailure"] } : {}),
   };
@@ -202,6 +247,6 @@ export function cron<St extends Record<string, CronStepFn>>(o: {
     ...(o.runOnStart !== undefined ? { runOnStart: o.runOnStart } : {}),
     retry: retry!,
     steps: { ...(o.steps ?? {}) } as unknown as Record<string, StepFn>,
-    run: (ctx) => (o.run as unknown as CronDef["run"])(withUniqueSchedule(ctx)),
+    run: (ctx) => (o.run as unknown as CronDef["run"])(wrapCtx(ctx)),
   };
 }

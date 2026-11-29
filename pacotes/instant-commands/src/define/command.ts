@@ -89,6 +89,9 @@ function validate(spec: CommandSpecV2): string[] {
   if (typeof spec.defaultErrorMessage !== "string" || spec.defaultErrorMessage === "") {
     problems.push("defaultErrorMessage is required");
   }
+  if (spec.expiredMessage !== undefined && (typeof spec.expiredMessage !== "string" || spec.expiredMessage === "")) {
+    problems.push("expiredMessage must be a non-empty string");
+  }
 
   for (const key of ["update", "unlink"]) {
     if (key in spec.allow) problems.push(`allow.${key} is not allowed: it is always "false"`);

@@ -7,7 +7,7 @@ import { EXPIRED, execute, executeCron, type Outcome, type Timers } from "./exec
 import type { CronDef, HandlerDef } from "./handler-def";
 import { cronRunId } from "./ids";
 import { acquireLock, LOCK_HEARTBEAT_MS, LockAbortedError, tryAcquireLock } from "./lock";
-import { backoffMs } from "./retry";
+import { backoffMs, RETRY_PRESETS } from "./retry";
 import { StoreExistsError, StoreMissingError, StoreUniqueError, type CommandRow, type CronRunRow, type Store } from "./store";
 
 export type WorkerOptions = {
@@ -51,6 +51,16 @@ type Item = CommandItem | CronItem;
 
 const MINUTE_MS = 60_000;
 
+/** Backoff for an unexpected throw; falls back to the default policy if the item's own is unusable. */
+function safeBackoff(item: Item, n: number): number {
+  const policy = item.kind === "cron" ? item.cron.retry : item.def.retry;
+  try {
+    return backoffMs(policy, n);
+  } catch {
+    return backoffMs(RETRY_PRESETS.padrao, n);
+  }
+}
+
 const macrotask = () =>
   new Promise<void>((r) => (typeof setImmediate === "function" ? setImmediate(r) : setTimeout(r, 0)));
 
@@ -70,6 +80,8 @@ export class Scheduler {
   private readonly timers: Timers;
 
   private readonly queued = new Map<string, Item>();
+  /** Consecutive unexpected throws of `execute` per item (backoff of the R11 retry). */
+  private readonly throws = new Map<string, number>();
   private readonly running = new Map<string, { item: Item; done: Promise<void> }>();
   private readonly waiting = new Map<string, { item: Item; alarm: Alarm }>();
   private discovery: Discovery | undefined;
@@ -444,19 +456,25 @@ export class Scheduler {
   private async runItem(item: Item): Promise<void> {
     // Let `pump` register the run before anything in it can finish.
     await Promise.resolve();
-    let outcome: Outcome | null = null;
+    let outcome: Outcome;
     try {
       outcome = await this.executeItem(item);
+      this.throws.delete(item.key);
     } catch (e) {
-      // execute throws only from the dev determinism check, after the terminal was written.
+      // Unexpected (the dev determinism check after a terminal, or an engine bug): never drop
+      // the item, or a `running` row would wait for the next restart (R11). Retry with backoff;
+      // a row that already ended is `gone` on the next pick-up.
       this.log(item.kind === "cron" ? "ic.cron.error" : "ic.command.error", {
         ...this.fields(item),
         errorClass: errorClass(e),
       });
+      const n = (this.throws.get(item.key) ?? 0) + 1;
+      this.throws.set(item.key, n);
+      outcome = { kind: "retry", at: this.now() + safeBackoff(item, n), code: "UNEXPECTED" };
     } finally {
       this.running.delete(item.key);
     }
-    if (outcome) this.handleOutcome(item, outcome);
+    this.handleOutcome(item, outcome);
     this.pump();
     this.notifyChange();
   }
@@ -526,9 +544,11 @@ export class Scheduler {
       case "done":
       case "cancelled":
       case "gone":
+        this.throws.delete(item.key);
         this.log(`${ns}.${o.kind}`, f);
         return;
       case "failed":
+        this.throws.delete(item.key);
         this.log(o.code === EXPIRED ? `${ns}.expired` : `${ns}.failed`, { ...f, code: o.code });
         return;
       case "retry":

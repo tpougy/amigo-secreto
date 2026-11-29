@@ -110,6 +110,24 @@ function linkIds(v: unknown): string[] {
     .filter((x): x is string => typeof x === "string");
 }
 
+/**
+ * A date attribute as epoch ms. Command `createdAt`/`finishedAt` are `i.date()` (R13): the
+ * engine writes numbers, but the SDK may hand back an ISO string (or a numeric string).
+ * null/undefined pass through; an unparsable value is returned as is.
+ */
+export function toEpochMs<T>(v: T): number | Extract<T, null | undefined> {
+  if (typeof v === "number") return v;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === "string") {
+    const n = /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : Date.parse(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return v as Extract<T, null | undefined>;
+}
+
+/** Command attributes stored as `i.date()`. */
+const DATE_ATTRS = new Set(["createdAt", "finishedAt"]);
+
 function stripUndefined(o: Record<string, unknown>, dropNull: boolean): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(o)) if (v !== undefined && !(dropNull && v === null)) out[k] = v;
@@ -318,7 +336,8 @@ export class InstantStore implements Store {
 
   private commandQuery(entity: string, $: Record<string, unknown>): Record<string, unknown> {
     const sub: Record<string, unknown> = { $ };
-    for (const l of this.linksOf(entity)) sub[l.label] = {};
+    // Only the ids of linked entities: `toRow` reads nothing else from them.
+    for (const l of this.linksOf(entity)) sub[l.label] = { $: { fields: ["id"] } };
     return { [entity]: sub };
   }
 
@@ -327,7 +346,7 @@ export class InstantStore implements Store {
     const linkInfo = this.linksOf(entity);
     const labels = new Set(linkInfo.map((l) => l.label));
     const row: Record<string, unknown> = { id: r.id, entity };
-    for (const k of ENGINE_ATTRS) if (r[k] !== undefined) row[k] = r[k];
+    for (const k of ENGINE_ATTRS) if (r[k] !== undefined) row[k] = DATE_ATTRS.has(k) ? toEpochMs(r[k]) : r[k];
     row.attempts = typeof r.attempts === "number" ? r.attempts : 0;
     const args: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(r)) {

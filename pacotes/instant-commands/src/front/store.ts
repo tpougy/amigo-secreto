@@ -13,6 +13,8 @@ import {
   type CommandSpecV2,
   type CommandStatusV2,
   type RejectedCode,
+  DEFAULT_CANCELLED_MESSAGE,
+  DEFAULT_EXPIRED_MESSAGE,
 } from "../define/types";
 import { uniqueValue } from "../define/unique";
 import { validateInput } from "../fields";
@@ -176,9 +178,16 @@ export function viewOf<D extends CommandDecl<any>>(
   const status = (r?.status ?? null) as CommandStatusV2 | null;
   const open = status === "pending" || status === "running";
   let error: CommandView<D>["error"] = null;
-  if (r && (status === "failed" || status === "cancelled")) {
+  if (r && status === "cancelled") {
+    error = { code: "CANCELLED" as CommandErrorCode<D>, message: DEFAULT_CANCELLED_MESSAGE };
+  } else if (r && status === "failed") {
     const code = (r.errorCode ?? "UNEXPECTED") as string;
-    error = { code: code as CommandErrorCode<D>, message: r.error ?? spec.errors?.[code] ?? spec.defaultErrorMessage };
+    // EXPIRED has its own message (R14), also for rows written with the old default.
+    const message =
+      code === "EXPIRED"
+        ? (spec.expiredMessage ?? DEFAULT_EXPIRED_MESSAGE)
+        : (r.error ?? spec.errors?.[code] ?? spec.defaultErrorMessage);
+    error = { code: code as CommandErrorCode<D>, message };
   }
   return {
     id: r?.id ?? o.id,

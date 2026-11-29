@@ -411,8 +411,11 @@ describe("execute: progress buffer", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let phaseSeen: unknown;
+    const base = makeDef().def;
     const def: HandlerDef = {
-      ...makeDef().def,
+      ...base,
+      // No deadline: the only timer is the phase buffer's (no watchdog alarm).
+      command: { ...base.command, deadlineMs: undefined },
       async run(ctx) {
         ctx.progress("lendo");
         await ctx.step("lento", async () => {

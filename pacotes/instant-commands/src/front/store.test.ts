@@ -1,7 +1,9 @@
 import { describe, expect, mock, test } from "bun:test";
 import { sortear } from "../../testes/v2/app/schema";
 import { init as initCore } from "@instantdb/core";
-import { connectionStatus, createCommandStore, extend, type CommandView } from "./store";
+import { command } from "../define/command";
+import { i } from "@instantdb/core";
+import { connectionStatus, createCommandStore, extend, viewOf, type CommandView } from "./store";
 
 type Sub = { q: any; cb: (r: any) => void };
 
@@ -356,3 +358,41 @@ describe("extend", () => {
     expect(extend(db, "commandStore", again).commandStore as unknown).toBe(again);
   });
 });
+
+describe("viewOf: EXPIRED and CANCELLED (R14/R15)", () => {
+  const o = { sending: false, rejected: null, id: null };
+  test("EXPIRED gets its own default message (device clock), not defaultErrorMessage", () => {
+    const v = viewOf(sortear, { id: "x", status: "failed", errorCode: "EXPIRED", error: "Não foi possível concluir o sorteio. Tente de novo." }, o);
+    expect(v.error).toEqual({
+      code: "EXPIRED",
+      message: "The request expired before it could run. Check your device clock and try again.",
+    });
+  });
+
+  test("EXPIRED uses the declaration's expiredMessage when given", () => {
+    const decl = command({
+      entity: "exp",
+      args: {},
+      allow: { create: "true", view: "true" },
+      defaultErrorMessage: "x",
+      expiredMessage: "Expirou; confira o relógio.",
+    });
+    expect(viewOf(decl, { id: "x", status: "failed", errorCode: "EXPIRED" }, o).error).toEqual({
+      code: "EXPIRED",
+      message: "Expirou; confira o relógio.",
+    });
+  });
+
+  test("cancelled maps to code CANCELLED with the default message, ignoring stale error fields", () => {
+    const v = viewOf(sortear, { id: "x", status: "cancelled", errorCode: "UNEXPECTED", error: "old" }, o);
+    expect(v.error).toEqual({ code: "CANCELLED", message: "The request was cancelled." });
+    expect(v.failed).toBe(false);
+  });
+
+  test("expiredMessage must be a non-empty string", () => {
+    expect(() =>
+      command({ entity: "exp2", args: { n: i.number() }, allow: { create: "true", view: "true" }, defaultErrorMessage: "x", expiredMessage: "" }),
+    ).toThrow(/expiredMessage/);
+  });
+});
+

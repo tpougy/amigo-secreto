@@ -127,11 +127,12 @@ Declarations are validated when the module loads (`CommandDefinitionError` lists
 | `locks` | A link arg. While a command is open (`pending`/`running`), rules built with `semCommandAberto(decl, path)` refuse changes. Requires `deadline`. |
 | `bind`, `allow` | Instant rule pieces. `allow.create`/`view` are required; `delete` is needed when a link cascades; `allow.link` per link arg. `update`/`unlink` are always `false`. |
 | `rateLimit` | Instant's rate limit shape, per user. |
-| `result` | `i.json<T>()` (type only) or a Standard Schema (validated in the worker). |
+| `result` | `i.json<T>()` (type only) or a Standard Schema, validated in the worker before `done` is written (synchronous schemas only): an invalid result ends `failed`/`UNEXPECTED` without retry (log `ic.invalid_result`, issue count only), and the schema's output (after transforms) is what gets stored. |
 | `errors` | Business failure codes and the message the user sees. `UNEXPECTED`, `EXPIRED` and `CANCELLED` are reserved. |
 | `rejected` | Messages for refusals of the send (`duplicate`, `rateLimited`, `denied`, `offline`, `invalid`). |
-| `defaultErrorMessage` | Message for codes without an `errors` entry (e.g. `UNEXPECTED`). |
-| `deadline` | Counted from the first start; past it the command ends `failed`/`EXPIRED` (retries stop there too). |
+| `defaultErrorMessage` | Message for codes without an `errors` entry (e.g. `UNEXPECTED`). Not used for `EXPIRED`/`CANCELLED`. |
+| `expiredMessage` | Message for `EXPIRED` (written on the row and shown by the front). Default: "The request expired before it could run. Check your device clock and try again." |
+| `deadline` | Counted from the first start; past it the command ends `failed`/`EXPIRED` (retries stop there too). Enforced by a watchdog even while a step hangs: at the deadline the worker writes the `EXPIRED` terminal and stops waiting; nothing the hung step does afterwards is written (a write it had already sent may still land; `$end` keeps the outcome single). A `ctx.sleep` wakes up at the deadline at the latest (and then expires). |
 | `maxQueueAge` | Default `"1h"`: a request older than this when the worker would start it ends `failed`/`EXPIRED` without running (`runAt` counts for scheduled commands). `null` disables. |
 
 #### 2. Rules (`instant.perms.ts`)
@@ -222,7 +223,7 @@ export const drawHandler = handler(schema.commands.draw, {
 |---|---|
 | `steps` | Named step functions `(s, ...args)`. `ctx.steps.<name>(...args)` runs one as a durable step; the key is the name, stable across renames and minification. Names starting with `$` are reserved. |
 | `run(ctx, args)` | Orchestrates the steps. Returns the result, or a step's `s.done(...)`. |
-| `retry` | `"padrao"` (10 attempts, 1 s → 100 s), `"longo"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. |
+| `retry` | `"padrao"` (10 attempts, 1 s → 100 s), `"longo"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. Validated by `handler()`/`cron()`: an unknown preset or key, an unparsable interval (`"100ms"`, `"1s"`, `"5m"`, `"2h"`, `"7d"`), a coefficient ≤ 0 or a negative/non-integer `maximumAttempts` throws `CommandDefinitionError`. |
 | `queue` | `{ by: arg }`: commands with the same value of that arg (any command type) run one at a time, in memory. |
 | `onFailure(f)` | Chunks applied in the failure transaction (`f.command`, `f.code`, `f.db`). |
 | `afterFailure(f)` | Best-effort effects after the failure is written. |
@@ -334,7 +335,7 @@ What `useCommand` returns is callable (send) and reactive:
 | `sending` | From the call until the server confirms or refuses the row. |
 | `rejected` | `{ code, message }` when the send was refused before any row existed: `duplicate`, `rateLimited`, `denied`, `offline`, `invalid`. Cleared by the next send. |
 | `id`, `status`, `phase`, `result` | The command followed: the last one sent, or with `latest`, the newest (by `createdAt`) whose args match the scope. |
-| `error` | `{ code, message }` for `failed` and `cancelled` commands; codes are the declared ones plus `UNEXPECTED`, `EXPIRED`, `CANCELLED`. |
+| `error` | `{ code, message }` for `failed` and `cancelled` commands; codes are the declared ones plus `UNEXPECTED`, `EXPIRED` (message: `expiredMessage` or its default), `CANCELLED` (message: "The request was cancelled."). |
 | `open`, `running`, `done`, `failed`, `canSend` | Shortcuts; `open` is `pending` or `running`, `canSend` is `!open && !sending`. |
 
 Without Svelte, `init` from `instant-commands/core` adds `db.commandStore(name, options)` with
@@ -408,6 +409,11 @@ after `done`.
   (e.g. Dokku `checks:disable`) so the old container stops before the new one starts.
 - On SIGTERM the worker stops taking work, waits for running commands (up to `drainMs`), releases
   the lock and exits.
+- A `running` command is never left behind: an unexpected engine error is retried with backoff,
+  and every poll (`pollMs`) also scans `running` rows, not only at boot.
+- `EXPIRED`: past `deadline` (watchdog, see `command()` options) or older than `maxQueueAge` before
+  the first start. A user whose device clock is far behind can hit `maxQueueAge` (`createdAt` comes
+  from the device); the default message tells them to check the clock.
 - Delete old `icSteps` rows yourself (the cron above). Commands are app data: the engine never
   deletes them.
 
@@ -416,10 +422,14 @@ after `done`.
 - `ctx.schedule.after(when, cmd, args, { key })` creates a `scheduled` command with a deterministic
   id derived from the owner and `key`: repeating the step never duplicates it. **If the target
   declares `unique`**, a second schedule with the same args (from another command) collides on the
-  unique value and fails the scheduling step (`UNEXPECTED` after the retries).
+  unique value and fails the scheduling step (`UNEXPECTED` after the retries). Args the target's
+  unique value refuses (e.g. a non-integer) are a definition error: `failed`/`UNEXPECTED` without retry.
 - `ctx.schedule.cancel(cmd, { key })` marks `cancelRequested`; the engine ends the command
-  `cancelled` when it picks it up or between steps. **Cancelling a scheduled command that does not
-  exist fails the step after its retries.** Schedule and cancel only what you know exists.
+  `cancelled` when it picks it up or between steps. **It reaches only a command scheduled by the
+  same run with the same `key`** (the id derives from the run and `key`); it cannot cancel commands
+  created elsewhere. **Cancelling a scheduled command that does not exist fails the step after its
+  retries.** Schedule and cancel only what you know exists.
+- A cancelled command keeps no `errorCode`/`error` on the row; the front shows code `CANCELLED`.
 
 ### Crons
 
@@ -450,6 +460,9 @@ after `done`.
   as transient.
 - `request.time` is not usable in rules, so there is no `createdAt` rule: the engine clamps a
   `createdAt` more than 60 s in the future to "now" before the first run.
+- `createdAt` and `finishedAt` are `i.date()` (the same types as v1, so pushing v2 over a v1 app only
+  adds). The engine and the front write epoch ms numbers; the engine reads them back as epoch ms
+  (an ISO string is converted).
 
 ### Tests of this package
 

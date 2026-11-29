@@ -636,3 +636,122 @@ describe("Scheduler: robustness", () => {
     await s.stop();
   });
 });
+
+describe("Scheduler: orphaned running rows (R11)", () => {
+  test("execute throws -> the command is retried with backoff and finishes", async () => {
+    let calls = 0;
+    const def: HandlerDef = {
+      ...makeDef("sorteios"),
+      // Bypasses resolveRetry: backoffMs throws inside execute on the first step error.
+      retry: { ...resolveRetry(), initialInterval: "1sec" },
+      run: async (ctx) => {
+        await ctx.step("a", () => {
+          calls++;
+          if (calls === 1) throw new Error("boom");
+          return 1;
+        });
+        return { ok: true };
+      },
+    };
+    const { s, store, status, logs, clock } = setup([def]);
+    const c = cmd("sorteios");
+    store.seedCommand(c);
+    await s.start();
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("running");
+    expect(logs.some((l) => l.ev === "ic.command.error" && l.f.errorClass === "Error")).toBe(true);
+    expect(logs.some((l) => l.ev === "ic.command.retry" && l.f.command === c.id)).toBe(true);
+    await clock.advance(5_000);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("done");
+    await s.stop();
+  });
+
+  test("the periodic poll picks up a stray running row with null availableAt", async () => {
+    const { s, store, status, clock } = setup([makeDef("sorteios")], { pollMs: 30_000 });
+    await s.start();
+    await s.idle();
+    // Appears after the boot recovery: no subscription or listDue reaches it.
+    const c = cmd("sorteios", { status: "running" });
+    store.seedCommand(c);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("running");
+    await clock.advance(30_000);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("done");
+    await s.stop();
+  });
+});
+
+describe("Scheduler: deadline watchdog (R12)", () => {
+  const MIN = 60_000;
+  function deadlineDef(run: HandlerDef["run"]): HandlerDef {
+    const base = makeDef("sorteios");
+    return { ...base, command: { ...base.command, deadlineMs: 10 * MIN }, run };
+  }
+
+  test("a hung step past the deadline ends EXPIRED and frees the worker; its late resolution writes nothing", async () => {
+    let release!: () => void;
+    const hung = new Promise<void>((r) => (release = r));
+    const def = deadlineDef(async (ctx) =>
+      ctx.step("a", async (s) => {
+        s.progress("waiting");
+        await hung;
+        return s.done([{ chunk: "late" }], { ok: true });
+      }),
+    );
+    // devReplayTwice: the watchdog's terminal is not replay-checked (the hung step never finished).
+    const { s, store, status, clock, logs } = setup([def], { devReplayTwice: true });
+    const c = cmd("sorteios");
+    store.seedCommand(c);
+    await s.start();
+    await macro();
+    expect(status("sorteios", c.id)).toBe("running");
+    await clock.advance(10 * MIN - 1);
+    expect(status("sorteios", c.id)).toBe("running");
+    await clock.advance(1);
+    await s.idle(); // the running slot is free
+    const r = store.commands.get(`sorteios:${c.id}`)!;
+    expect(r.status).toBe("failed");
+    expect((r as any).errorCode).toBe("EXPIRED");
+    expect(logs.some((l) => l.ev === "ic.command.expired" && l.f.command === c.id)).toBe(true);
+    expect(logs.some((l) => l.ev === "ic.command.error")).toBe(false);
+
+    let writes = 0;
+    const orig = store.transact.bind(store);
+    store.transact = async (ops) => {
+      writes++;
+      return orig(ops);
+    };
+    release();
+    for (let i = 0; i < 10; i++) await macro();
+    await clock.advance(60_000);
+    expect(writes).toBe(0);
+    expect(store.businessLog).toEqual([]);
+    expect(store.commands.get(`sorteios:${c.id}`)!.status).toBe("failed");
+    await s.stop();
+  });
+
+  test('sleep("1d") under a 10m deadline ends EXPIRED at 10m', async () => {
+    const def = deadlineDef(async (ctx) => {
+      await ctx.sleep("1d");
+      return { ok: true };
+    });
+    const { s, store, status, clock } = setup([def]);
+    const c = cmd("sorteios");
+    store.seedCommand(c);
+    await s.start();
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("running");
+    await clock.advance(10 * MIN - 1);
+    await s.idle();
+    expect(status("sorteios", c.id)).toBe("running");
+    await clock.advance(1);
+    await s.idle();
+    const r = store.commands.get(`sorteios:${c.id}`)!;
+    expect(r.status).toBe("failed");
+    expect((r as any).errorCode).toBe("EXPIRED");
+    await s.stop();
+  });
+});
+

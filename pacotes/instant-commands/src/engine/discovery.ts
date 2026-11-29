@@ -1,6 +1,6 @@
 // Work discovery: a live subscription to `pending` rows per entity, a periodic
-// `listDue` scan for scheduled/backoff/sleep rows plus a `pending` scan (safety net
-// for a subscription that is down), a periodic resubscription, and capped timers
+// `listDue` scan for scheduled/backoff/sleep rows plus a `pending`/`running` scan (safety
+// net for a subscription that is down, and for a `running` row nothing tracks), a periodic resubscription, and capped timers
 // (like OpenWorkflow's MAX_TIMER_DELAY_MS).
 import type { Timers } from "./executor";
 import type { CommandRow, Store } from "./store";
@@ -146,10 +146,12 @@ export class Discovery {
         const rows = await this.o.store.listDue(entity, until, DISCOVERY_LIMIT);
         if (this.stopped) return;
         for (const r of rows) this.o.offer(entity, r);
-        // Safety net: pending rows the subscription missed (error, reconnect window).
-        const pending = await this.o.store.listByStatus(entity, ["pending"], DISCOVERY_LIMIT);
+        // Safety net: pending rows the subscription missed (error, reconnect window), and
+        // `running` rows nothing tracks (listDue skips a null availableAt; R11). `offer` skips
+        // rows already queued, running or armed.
+        const open = await this.o.store.listByStatus(entity, ["pending", "running"], DISCOVERY_LIMIT);
         if (this.stopped) return;
-        for (const r of pending) this.o.offer(entity, r);
+        for (const r of open) this.o.offer(entity, r);
       } catch (e) {
         this.o.log("ic.discovery.poll_error", { entity, errorClass: errorClass(e) });
       }

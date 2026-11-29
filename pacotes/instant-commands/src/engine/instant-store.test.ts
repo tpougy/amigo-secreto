@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { InstantAPIError } from "@instantdb/admin";
-import { classifyInstantError, InstantStore, isTripleConflict } from "./instant-store";
+import { classifyInstantError, InstantStore, isTripleConflict, toEpochMs } from "./instant-store";
 import { StoreExistsError, StoreMissingError, StoreRejectedError, StoreTransientError, StoreUniqueError } from "./store";
 
 const api = (status: number, type: string, message = "") => new InstantAPIError({ status, body: { type, message } as any });
@@ -194,3 +194,46 @@ describe("R10: triple conflict vs genuine unique violation", () => {
     expect(b.sent.length).toBe(2);
   });
 });
+
+describe("date attributes (R13)", () => {
+  test("toEpochMs normalizes what the SDK returns for i.date()", () => {
+    expect(toEpochMs(1_700_000_000_000)).toBe(1_700_000_000_000);
+    expect(toEpochMs("2023-11-14T22:13:20.000Z")).toBe(1_700_000_000_000);
+    expect(toEpochMs("1700000000000")).toBe(1_700_000_000_000);
+    expect(toEpochMs(new Date(1_700_000_000_000))).toBe(1_700_000_000_000);
+    expect(toEpochMs(null)).toBeNull();
+    expect(toEpochMs(undefined)).toBeUndefined();
+  });
+
+  test("command rows read createdAt/finishedAt as epoch ms", () => {
+    const subs: ((p: any) => void)[] = [];
+    const db = { config: { schema: { links: {} } }, subscribeQuery: (_q: unknown, cb: any) => (subs.push(cb), { close() {} }) };
+    const store = new InstantStore(db as any, { entities: ["pedidos"], uniqueAttrs: {} });
+    const seen: any[] = [];
+    store.subscribePending("pedidos", (rows) => seen.push(...rows));
+    subs[0]!({
+      data: {
+        pedidos: [
+          { id: "a", status: "pending", createdAt: "2023-11-14T22:13:20.000Z", finishedAt: "2023-11-14T22:13:21.000Z", attempts: 0 },
+        ],
+      },
+    });
+    expect(seen[0].createdAt).toBe(1_700_000_000_000);
+    expect(seen[0].finishedAt).toBe(1_700_000_001_000);
+  });
+});
+
+test("command queries fetch only the ids of linked entities", async () => {
+  const queries: any[] = [];
+  const db = {
+    config: { schema: { links: { l: { forward: { on: "pedidos", has: "one", label: "grupo" } } } } },
+    subscribeQuery: (q: unknown) => (queries.push(q), { close() {} }),
+    query: async (q: unknown) => (queries.push(q), { pedidos: [{ id: "a", status: "pending", createdAt: 1, attempts: 0, grupo: [{ id: "g1" }] }] }),
+  };
+  const store = new InstantStore(db as any, { entities: ["pedidos"], uniqueAttrs: {} });
+  store.subscribePending("pedidos", () => {})();
+  const row = await store.loadCommand("pedidos", "a");
+  expect(row?.args).toEqual({ grupo: "g1" });
+  for (const q of queries) expect(q.pedidos.grupo).toEqual({ $: { fields: ["id"] } });
+});
+

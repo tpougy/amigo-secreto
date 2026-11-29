@@ -36,6 +36,14 @@ export type RejectedCode = "duplicate" | "rateLimited" | "denied" | "offline" | 
 export const RESERVED_ERROR_CODES = ["UNEXPECTED", "EXPIRED", "CANCELLED"] as const;
 export type ReservedErrorCode = (typeof RESERVED_ERROR_CODES)[number];
 
+/**
+ * Message of an EXPIRED failure (R14) when the declaration has no `expiredMessage`. A request
+ * usually expires because it waited too long to start, often a device clock far behind.
+ */
+export const DEFAULT_EXPIRED_MESSAGE = "The request expired before it could run. Check your device clock and try again.";
+/** Message of a cancelled command in the front view (code CANCELLED). */
+export const DEFAULT_CANCELLED_MESSAGE = "The request was cancelled.";
+
 export type CommandSpecV2 = {
   entity: string;
   args: Record<string, ArgDef>;
@@ -48,6 +56,8 @@ export type CommandSpecV2 = {
   errors?: Record<string, string>;
   rejected?: Partial<Record<RejectedCode, string>>;
   defaultErrorMessage: string;
+  /** Message of an EXPIRED failure (deadline or max queue age); defaults to `DEFAULT_EXPIRED_MESSAGE`. */
+  expiredMessage?: string;
   deadline?: string;
   maxQueueAge?: string | null;
   name?: string;
@@ -107,7 +117,7 @@ export type CommandStatusV2 = "pending" | "scheduled" | "running" | "done" | "fa
 /** Attributes every command entity gets. */
 export type StandardAttrsV2<R> = {
   status: DataAttrDef<CommandStatusV2, true, true>;
-  createdAt: DataAttrDef<number, true, true>;
+  createdAt: DataAttrDef<Date, true, true>;
   attempts: DataAttrDef<number, true, false>;
   availableAt: DataAttrDef<number, false, true>;
   runAt: DataAttrDef<number, false, true>;
@@ -115,7 +125,7 @@ export type StandardAttrsV2<R> = {
   result: DataAttrDef<R, false, false>;
   errorCode: DataAttrDef<string, false, false>;
   error: DataAttrDef<string, false, false>;
-  finishedAt: DataAttrDef<number, false, false>;
+  finishedAt: DataAttrDef<Date, false, false>;
   version: DataAttrDef<string, false, false>;
   deadlineAt: DataAttrDef<number, false, false>;
   cancelRequested: DataAttrDef<boolean, false, false>;

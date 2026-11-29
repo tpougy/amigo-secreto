@@ -23,12 +23,14 @@ test("command entity: standard attrs, data args and the unique attr", () => {
     ],
   );
   expect(a.status).toEqual(i.string().indexed());
-  expect(a.createdAt).toEqual(i.number().indexed());
+  // Same types as production's v1 (R13): the v2 push is additions-only.
+  expect(a.createdAt).toEqual(i.date().indexed());
   expect(a.attempts).toEqual(i.number());
   expect(a.availableAt).toEqual(i.number().indexed().optional());
   expect(a.runAt).toEqual(i.number().indexed().optional());
   for (const k of ["phase", "errorCode", "error", "version"]) expect(a[k]).toEqual(i.string().optional());
-  for (const k of ["finishedAt", "deadlineAt"]) expect(a[k]).toEqual(i.number().optional());
+  expect(a.finishedAt).toEqual(i.date().optional());
+  expect(a.deadlineAt).toEqual(i.number().optional());
   expect(a.result).toEqual(i.json().optional());
   expect(a.cancelRequested).toEqual(i.boolean().optional());
   expect(a.chave).toEqual(i.string().unique());

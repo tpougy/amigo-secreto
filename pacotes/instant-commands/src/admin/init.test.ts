@@ -6,6 +6,7 @@ import { MemoryStore } from "../engine/memory-store";
 import { CommandDefinitionError } from "../errors";
 import { commit, cron, done, handler, type Passo } from "./handler";
 import { init } from "./init";
+import { z } from "zod";
 
 const pedir = command({
   entity: "pedidos",
@@ -125,6 +126,110 @@ describe("ctx.schedule.after", () => {
     await waitFor(() => store.commands.get("origens:o2")?.status === "failed");
     expect((store.commands.get("origens:o2") as any).errorCode).toBe("UNEXPECTED");
     expect(agendados()).toHaveLength(1);
+  });
+});
+
+describe("handler()/cron(): retry validation (R11)", () => {
+  test("an invalid retry policy is a definition error, up front", () => {
+    expect(() => handler(pedir, { retry: { initialInterval: "1sec" }, steps: {}, async run() {} })).toThrow(
+      CommandDefinitionError,
+    );
+    expect(() => handler(pedir, { retry: "rapido" as any, steps: {}, async run() {} })).toThrow(/retry/);
+    expect(() => handler(pedir, { retry: { backoffCoefficient: 0 }, steps: {}, async run() {} })).toThrow(/retry/);
+    expect(() => handler(pedir, { retry: { maximumAttempts: -1 }, steps: {}, async run() {} })).toThrow(/retry/);
+    expect(() => cron({ name: "c", schedule: "* * * * *", retry: { maximumInterval: "1 minuto" }, async run() {} })).toThrow(
+      CommandDefinitionError,
+    );
+  });
+});
+
+describe("handler(): result schema and schedule.after definition errors (R15)", () => {
+  const comResultado = command({
+    entity: "resultados",
+    args: { n: i.number() },
+    allow: { create: "true", view: "true" },
+    result: z.object({ pares: z.number().int() }),
+    defaultErrorMessage: "x",
+  });
+  async function start(h: ReturnType<typeof handler<any, any>>, extra: { entities?: Record<string, any> } = {}) {
+    const store = new MemoryStore({ uniqueAttrs: { agendados2: "uniqueKey" } });
+    const app2 = schema({ entities: {}, commands: { comResultado, ...(extra.entities ?? {}) } });
+    const db = init({ appId: "00000000-0000-0000-0000-000000000000", adminToken: "x", schema: app2 });
+    stops.push(() => db.stopWorker());
+    const logs: { ev: string; f: Record<string, unknown> }[] = [];
+    db.handle(h);
+    for (const d of Object.values(extra.entities ?? {})) {
+      if (d.entity !== h.command.entity) db.handle(handler(d, { steps: {}, async run() {} }));
+    }
+    if (h.command.entity !== "resultados") db.handle(handler(comResultado, { steps: {}, async run() { return { pares: 1 }; } }));
+    await db.startWorker({ wrapStore: () => store, handleSignals: false, pollMs: 60_000, log: (ev, f) => logs.push({ ev, f }), devReplayTwice: false });
+    return { store, logs };
+  }
+
+  test("an invalid result fails UNEXPECTED without retry and logs ic.invalid_result (count only)", async () => {
+    const { store, logs } = await start(
+      handler(comResultado, {
+        steps: { fim: (s) => s.done([], { pares: 1.5 }) },
+        async run(ctx) {
+          return ctx.steps.fim();
+        },
+      }),
+    );
+    seed(store, "resultados", "r1", { n: 1 });
+    await waitFor(() => store.commands.get("resultados:r1")?.status === "failed");
+    const r = store.commands.get("resultados:r1") as any;
+    expect(r).toMatchObject({ errorCode: "UNEXPECTED", attempts: 0 });
+    expect(r.result ?? null).toBeNull();
+    const ev = logs.find((l) => l.ev === "ic.invalid_result");
+    expect(ev?.f).toMatchObject({ command: "r1", count: 1 });
+    expect(JSON.stringify(ev?.f)).not.toContain("1.5");
+  });
+
+  test("an invalid result returned by run (implicit done) also fails", async () => {
+    const { store } = await start(
+      handler(comResultado, { steps: {}, async run() { return { pares: "três" } as any; } }),
+    );
+    seed(store, "resultados", "r2", { n: 1 });
+    await waitFor(() => store.commands.get("resultados:r2")?.status === "failed");
+    expect((store.commands.get("resultados:r2") as any).attempts).toBe(0);
+  });
+
+  test("a valid result passes (a one-off ctx.step done is validated too)", async () => {
+    const { store } = await start(
+      handler(comResultado, {
+        steps: {},
+        async run(ctx) {
+          return ctx.step("fim", (s) => s.done([], { pares: 2 }));
+        },
+      }),
+    );
+    seed(store, "resultados", "r3", { n: 1 });
+    await waitFor(() => store.commands.get("resultados:r3")?.status === "done");
+    expect((store.commands.get("resultados:r3") as any).result).toEqual({ pares: 2 });
+  });
+
+  test("schedule.after with args the unique value refuses is a definition error (no retries)", async () => {
+    const agendado2 = command({
+      entity: "agendados2",
+      args: { n: i.number() },
+      unique: { args: ["n"] },
+      allow: { create: "true", view: "true" },
+      defaultErrorMessage: "x",
+    });
+    const origem2 = command({ entity: "origens2", args: { n: i.number() }, allow: { create: "true", view: "true" }, defaultErrorMessage: "x" });
+    const { store, logs } = await start(
+      handler(origem2, {
+        steps: {},
+        async run(ctx, { n }) {
+          return done([ctx.schedule.after("1h", agendado2, { n: n + 0.5 }, { key: "a" })], null);
+        },
+      }),
+      { entities: { origem2, agendado2 } },
+    );
+    seed(store, "origens2", "o1", { n: 1 });
+    await waitFor(() => store.commands.get("origens2:o1")?.status === "failed");
+    expect(store.commands.get("origens2:o1")).toMatchObject({ errorCode: "UNEXPECTED", attempts: 0 });
+    expect(logs.some((l) => l.ev === "ic.definition_error" && l.f.errorClass === "CommandDefinitionError")).toBe(true);
   });
 });
 

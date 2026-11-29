@@ -14,6 +14,9 @@ import {
   type StepCtx,
   type StepFn,
 } from "./handler-def";
+import { DEFAULT_EXPIRED_MESSAGE } from "../define/types";
+import { CommandDefinitionError, CommandResultError } from "../errors";
+import { alarm, type Alarm } from "./discovery";
 import { StepHistory } from "./history";
 import { runKeyFor, scheduledId, stepId, stepKey } from "./ids";
 import { backoffMs, parseDuration } from "./retry";
@@ -139,9 +142,19 @@ function commandOwner(store: Store, def: HandlerDef, row: CommandRow): Owner {
       }
       if (t.status === "failed") {
         const code = t.errorCode ?? UNEXPECTED;
-        const { errors, defaultErrorMessage } = def.command;
+        const { errors, defaultErrorMessage, expiredMessage } = def.command;
         data.errorCode = code;
-        data.error = Object.hasOwn(errors, code) ? errors[code] : defaultErrorMessage;
+        data.error =
+          code === EXPIRED
+            ? (expiredMessage ?? DEFAULT_EXPIRED_MESSAGE)
+            : Object.hasOwn(errors, code)
+              ? errors[code]
+              : defaultErrorMessage;
+      }
+      if (t.status === "cancelled") {
+        // No error code on a cancelled row (the front shows CANCELLED); drop retry leftovers.
+        data.errorCode = null;
+        data.error = null;
       }
       data.finishedAt = finishedAt;
       data.phase = null;
@@ -199,7 +212,8 @@ async function executeCore(o: CoreOptions): Promise<Outcome> {
   try {
     const out = await ex.start();
     // A terminal decided before `run` (cancelled/expired at start) has nothing to replay.
-    if (o.devReplayTwice && isTerminal(out) && !ex.endedBeforeRun) await ex.replayCheck();
+    // Nor does one written by the deadline watchdog: the user's code never finished (R12).
+    if (o.devReplayTwice && isTerminal(out) && !ex.endedBeforeRun && !ex.watchdogFired) await ex.replayCheck();
     return out;
   } finally {
     ex.dispose();
@@ -251,6 +265,17 @@ class Execution {
   private halted: Outcome | null = null;
   /** Set when the terminal write starts: no more phase writes from this execution. */
   private finishing = false;
+  /**
+   * Set when the deadline watchdog fires (R12): the user's code may still be running (a
+   * hung step, an endless loop between steps), but nothing it does is written any more.
+   */
+  private closed = false;
+  get watchdogFired(): boolean {
+    return this.closed;
+  }
+  private watchdog: Alarm | undefined;
+  /** Resolves with the watchdog's outcome; never resolves if the watchdog does not fire. */
+  private watchdogDone: Promise<Outcome> | undefined;
   /**
    * Which terminal this execution is currently trying to write. A step error while
    * recovering it escalates: done/cancelled -> full failure terminal; full failure ->
@@ -371,13 +396,41 @@ class Execution {
 
   // ---- run ---------------------------------------------------------------
 
-  private async runHandler(): Promise<Outcome> {
+  /**
+   * Runs `run` racing the deadline watchdog (R12): at `deadlineAt` the watchdog writes the
+   * EXPIRED terminal (`$end` fences it against a concurrent done) and the execution returns
+   * without waiting for the user's code, whose later writes are all dropped (`closed`).
+   */
+  private runHandler(): Promise<Outcome> {
+    const deadline = this.row.deadlineAt;
+    if (deadline == null) return this.runUserCode();
+    let resolve!: (o: Outcome) => void;
+    const watchdogDone = new Promise<Outcome>((r) => (resolve = r));
+    this.watchdogDone = watchdogDone;
+    this.watchdog = alarm(this.timers, this.o.now, deadline, () => void this.onDeadline().then(resolve));
+    const user = this.runUserCode().then((out) => (this.closed ? watchdogDone : out));
+    return Promise.race([user, watchdogDone]);
+  }
+
+  private async onDeadline(): Promise<Outcome> {
+    // A terminal write already in flight (done/failed/cancelled) wins; so does an outcome.
+    if (this.halted) return this.halted;
+    if (this.finishing) return new Promise<Outcome>(() => {});
+    this.closed = true;
+    this.discardPhase();
+    this.log("ic.expired", { step: null, reason: "deadline_watchdog" });
+    return this.terminal({ status: "failed", errorCode: EXPIRED }, null, [], false, true);
+  }
+
+  private async runUserCode(): Promise<Outcome> {
     let ret: unknown;
     try {
       ret = await this.o.def.run(this.runCtx(), this.row.args ?? {});
     } catch (e) {
       if (this.halted) return this.halted;
       if (e instanceof FailSignal) return this.failWithCode(e.code, null);
+      const def = this.definitionProblem(e, null);
+      if (def) return def;
       return this.stepError(e, null);
     }
     if (this.halted) return this.halted;
@@ -441,7 +494,8 @@ class Execution {
   }
 
   private halt(outcome: Outcome): Halt {
-    this.halted ??= outcome;
+    // After the watchdog fired, the user's side only unwinds: the watchdog owns the outcome.
+    if (!this.closed) this.halted ??= outcome;
     return new Halt();
   }
 
@@ -462,18 +516,20 @@ class Execution {
     }
     const stop = await this.gate(name);
     if (stop) throw this.halt(stop);
-    if (this.halted) throw new Halt();
+    if (this.halted || this.closed) throw new Halt();
 
     let ret: unknown;
     try {
       ret = await fn(this.stepCtx(), ...args);
     } catch (e) {
-      if (e instanceof Halt) throw e;
+      if (e instanceof Halt || this.closed) throw new Halt();
       if (e instanceof FailSignal) throw this.halt(await this.failWithCode(e.code, name));
+      const def = this.definitionProblem(e, name);
+      if (def) throw this.halt(await def);
       throw this.halt(await this.stepError(e, name));
     }
-    // A parallel branch reached an outcome while this step ran: drop its write.
-    if (this.halted) throw new Halt();
+    // A parallel branch reached an outcome (or the watchdog fired) while this step ran: drop its write.
+    if (this.halted || this.closed) throw new Halt();
     if (isCommitResult(ret)) {
       if (ret[COMMIT] === "done") throw this.halt(await this.done(name, ret.ops, ret.output));
       return this.commit(name, ret.ops, ret.output);
@@ -486,6 +542,7 @@ class Execution {
    * first uncached step of an execution skips the read: `start` just checked it.
    */
   private async gate(name: string): Promise<Outcome | null> {
+    if (this.closed) throw new Halt();
     const first = !this.stepsStarted;
     this.stepsStarted = true;
     if (this.row.deadlineAt != null && this.o.now() >= this.row.deadlineAt) return this.expire(name, "deadline");
@@ -510,7 +567,7 @@ class Execution {
       if (this.replayOnly) return;
       const until = (cached.output as { until: number }).until;
       if (this.o.now() >= until) return;
-      throw this.halt({ kind: "sleep", until });
+      throw this.halt({ kind: "sleep", until: this.capAtDeadline(until) });
     }
     if (this.replayOnly) {
       this.nondeterministicStep = name;
@@ -527,7 +584,8 @@ class Execution {
     }
     let until = this.o.now() + ms;
     await this.phaseWrite;
-    const data: Record<string, unknown> = { availableAt: until };
+    if (this.closed) throw new Halt();
+    const data: Record<string, unknown> = { availableAt: this.capAtDeadline(until) };
     const phase = this.takePhase();
     if (phase !== undefined) data.phase = phase;
     const row = this.stepRow(name, { until });
@@ -542,7 +600,16 @@ class Execution {
       until = (r.applied.output as { until: number }).until;
       if (this.o.now() >= until) return;
     }
-    throw this.halt({ kind: "sleep", until });
+    throw this.halt({ kind: "sleep", until: this.capAtDeadline(until) });
+  }
+
+  /**
+   * A sleep wakes at the latest at `deadlineAt` (R12): the next execution then expires at
+   * start. The step row keeps the requested `until`; only the wake-up is capped.
+   */
+  private capAtDeadline(until: number): number {
+    const d = this.row.deadlineAt;
+    return d != null && d < until ? d : until;
   }
 
   // ---- step writes -------------------------------------------------------
@@ -564,7 +631,7 @@ class Execution {
    * Resolves a failed step-write transact into "already applied" or an outcome.
    * Exists and Unique are the same fence: the step's unique key (or id) is taken.
    */
-  private async recover(err: unknown, key: string, name: string | null): Promise<Recovery> {
+  private async recover(err: unknown, key: string, name: string | null, watchdog = false): Promise<Recovery> {
     const { store } = this.o;
     try {
       const fence = err instanceof StoreExistsError || err instanceof StoreUniqueError;
@@ -572,18 +639,18 @@ class Execution {
         const s = await store.getStep(key);
         if (s) return { applied: s, via: fence ? "exists" : "transient" };
         // Refused but no step row: a business create/unique collided; that is a step error.
-        return { outcome: await this.stepError(err, name) };
+        return { outcome: await this.stepError(err, name, watchdog) };
       }
       if (err instanceof StoreMissingError) {
         const c = await this.o.owner.load();
         if (!c) return { outcome: this.gone("missing") };
         // A business update without upsert hit a missing entity.
-        return { outcome: await this.stepError(err, name) };
+        return { outcome: await this.stepError(err, name, watchdog) };
       }
     } catch (readErr) {
-      return { outcome: await this.stepError(readErr, name) };
+      return { outcome: await this.stepError(readErr, name, watchdog) };
     }
-    return { outcome: await this.stepError(err, name) };
+    return { outcome: await this.stepError(err, name, watchdog) };
   }
 
   /** Memoizes a step that does not write: "at least once", like OpenWorkflow. */
@@ -594,6 +661,7 @@ class Execution {
     } catch (e) {
       throw this.halt(await this.stepError(e, name));
     }
+    if (this.closed) throw new Halt();
     const row = this.stepRow(name, output);
     try {
       await this.o.store.transact([{ op: "createStep", row }]);
@@ -617,6 +685,7 @@ class Execution {
       throw this.halt(await this.stepError(e, name));
     }
     await this.phaseWrite;
+    if (this.closed) throw new Halt();
     const guard: Record<string, unknown> = { attempts: this.row.attempts };
     const phase = this.takePhase();
     if (phase !== undefined) guard.phase = phase;
@@ -664,6 +733,19 @@ class Execution {
     return this.terminal({ status: "failed", errorCode: UNEXPECTED }, name, []);
   }
 
+  /**
+   * Errors raised by the admin layer for a handler bug (R15): an invalid Standard Schema
+   * result, or a `schedule.after` whose unique value cannot be computed. Fail without retry.
+   */
+  private definitionProblem(e: unknown, name: string | null): Promise<Outcome> | null {
+    if (e instanceof CommandResultError) {
+      this.log("ic.invalid_result", { step: name, errorClass: className(e), count: e.issues.length });
+      return this.terminal({ status: "failed", errorCode: UNEXPECTED }, name, []);
+    }
+    if (e instanceof CommandDefinitionError) return this.definitionError(e, name);
+    return null;
+  }
+
   private expire(name: string | null, reason: "deadline" | "queue_age"): Promise<Outcome> {
     this.log("ic.expired", { step: name, reason });
     return this.terminal({ status: "failed", errorCode: EXPIRED }, name, []);
@@ -695,18 +777,23 @@ class Execution {
     name: string | null,
     business: unknown[],
     minimal = false,
+    watchdog = false,
   ): Promise<Outcome> {
+    // After the watchdog fired, only its own terminal is written.
+    if (this.closed && !watchdog) return this.droppedOutcome();
     this.terminalMode = minimal ? "minimal" : t.status;
     if (t.status === "failed" && !minimal && this.o.def.onFailure) {
       try {
         const extra = await this.o.def.onFailure(this.failureInfo(t));
         business = [...business, ...(extra ?? [])];
       } catch (e) {
+        if (this.closed && !watchdog) return this.droppedOutcome();
         // The chunks belong in the failure transaction: retry rather than fail without
         // them, until attempts/deadline run out (then the minimal failure terminal).
         this.log("ic.on_failure_error", { step: name, errorClass: className(e) });
-        return (this.halted ??= await this.stepError(e, name));
+        return (this.halted ??= await this.stepError(e, name, watchdog));
       }
+      if (this.closed && !watchdog) return this.droppedOutcome();
     }
     // Stop the phase buffer before awaiting an in-flight phase write, so a timer
     // firing during that await cannot chain a write that lands after the terminal.
@@ -725,7 +812,7 @@ class Execution {
       await this.o.store.transact(tx);
       outcome = outcomeOf(t);
     } catch (e) {
-      const r = await this.recover(e, end.key, name);
+      const r = await this.recover(e, end.key, name, watchdog);
       if ("outcome" in r) return (this.halted ??= r.outcome);
       // Another execution (or our lost response) wrote the terminal; a concurrent
       // executor may have rewritten `running` since, so re-project on Exists.
@@ -752,10 +839,16 @@ class Execution {
    * A step failed with an exception: count the attempt and back off, or end as
    * failed when attempts are exhausted or the backoff would land past the deadline.
    */
-  private async stepError(e: unknown, name: string | null): Promise<Outcome> {
+  private async stepError(e: unknown, name: string | null, watchdog = false): Promise<Outcome> {
     this.log("ic.step_error", { step: name, errorClass: className(e) });
     // Once this execution has an outcome, nothing else is written (no backoff after a terminal).
     if (this.halted) return this.halted;
+    if (this.closed) {
+      if (!watchdog) return this.droppedOutcome();
+      // The watchdog's own EXPIRED terminal could not be written: write nothing more; the
+      // next pick-up expires at start (beforeRun).
+      return { kind: "retry", at: this.o.now() + backoffMs(this.o.def.retry, this.row.attempts + 1), code: EXPIRED };
+    }
     const attempts = this.row.attempts + 1;
     const now = this.o.now();
     const at = now + backoffMs(this.o.def.retry, attempts);
@@ -807,7 +900,7 @@ class Execution {
   // ---- phase buffer ------------------------------------------------------
 
   private progress(phase: string): void {
-    if (this.halted || this.finishing || this.replayOnly || !this.o.owner.tracksPhase) return;
+    if (this.halted || this.finishing || this.closed || this.replayOnly || !this.o.owner.tracksPhase) return;
     this.pendingPhase = phase;
     if (this.timer === undefined) this.timer = this.timers.set(() => this.flushPhase(), PHASE_BUFFER_MS);
   }
@@ -828,7 +921,7 @@ class Execution {
 
   private flushPhase(): void {
     this.timer = undefined;
-    if (this.halted || this.finishing) return;
+    if (this.halted || this.finishing || this.closed) return;
     const phase = this.takePhase();
     if (phase === undefined) return;
     const op = this.o.owner.update({ phase });
@@ -837,8 +930,14 @@ class Execution {
     );
   }
 
+  /** What the user's side returns after the watchdog fired: replaced by the watchdog's outcome. */
+  private droppedOutcome(): Outcome {
+    return { kind: "gone" };
+  }
+
   dispose(): void {
     this.discardPhase();
+    this.watchdog?.cancel();
   }
 
   // ---- determinism check -------------------------------------------------

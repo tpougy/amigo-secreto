@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_EXPIRED_MESSAGE } from "../define/types";
 import { execute, type ExecuteOptions, type Outcome } from "./executor";
 import type { HandlerDef, RunCtx, StepCtx } from "./handler-def";
 import { runKeyFor, scheduledId, stepId } from "./ids";
@@ -261,7 +262,7 @@ describe("deadline and queue age", () => {
     );
     expect(await run(def)).toEqual({ kind: "failed", code: "EXPIRED" });
     expect(calls.gravar).toBe(0);
-    expect(cmd()).toMatchObject({ status: "failed", errorCode: "EXPIRED", error: DEFAULT_MSG });
+    expect(cmd()).toMatchObject({ status: "failed", errorCode: "EXPIRED", error: DEFAULT_EXPIRED_MESSAGE });
   });
 
   test("deadlineAt already past at start: failed/EXPIRED without running", async () => {
@@ -597,3 +598,22 @@ describe("terminals that keep failing escalate (I1)", () => {
     expect(store.businessLog).toEqual([]);
   });
 });
+
+describe("terminal messages (R14/R15)", () => {
+  test("EXPIRED writes its own message, or the declaration's expiredMessage", async () => {
+    const a = setup(row({ deadlineAt: NOW - 1, status: "running" }));
+    await a.run(makeDef().def);
+    expect(a.cmd()).toMatchObject({ errorCode: "EXPIRED", error: DEFAULT_EXPIRED_MESSAGE });
+    expect(DEFAULT_EXPIRED_MESSAGE).toMatch(/clock/);
+    const b = setup(row({ deadlineAt: NOW - 1, status: "running" }));
+    await b.run(makeDef({}, { expiredMessage: "Expirou." }).def);
+    expect(b.cmd()).toMatchObject({ errorCode: "EXPIRED", error: "Expirou." });
+  });
+
+  test("the cancelled projection clears a stale errorCode/error", async () => {
+    const { run, cmd } = setup(row({ cancelRequested: true, status: "running", errorCode: "UNEXPECTED", error: "old" } as any));
+    expect(await run(makeDef().def)).toEqual({ kind: "cancelled" });
+    expect(cmd()).toMatchObject({ status: "cancelled", errorCode: null, error: null });
+  });
+});
+

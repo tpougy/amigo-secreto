@@ -7,7 +7,9 @@ export const COMMAND_STATUS_V2 = ["pending", "scheduled", "running", "done", "fa
 export function standardAttrsV2() {
   return {
     status: i.string<(typeof COMMAND_STATUS_V2)[number]>().indexed(),
-    createdAt: i.number().indexed(),
+    // i.date(), like production's v1 (R13): the v2 push stays additions-only. The engine and the
+    // client write epoch ms numbers (as v1 did); readers normalize to epoch ms.
+    createdAt: i.date().indexed(),
     attempts: i.number(),
     availableAt: i.number().indexed().optional(),
     runAt: i.number().indexed().optional(),
@@ -15,7 +17,7 @@ export function standardAttrsV2() {
     result: i.json().optional(),
     errorCode: i.string().optional(),
     error: i.string().optional(),
-    finishedAt: i.number().optional(),
+    finishedAt: i.date().optional(),
     version: i.string().optional(),
     deadlineAt: i.number().optional(),
     cancelRequested: i.boolean().optional(),

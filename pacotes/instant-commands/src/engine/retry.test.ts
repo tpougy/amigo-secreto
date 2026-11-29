@@ -24,3 +24,23 @@ test("resolveRetry", () => {
   expect(resolveRetry("longo").maximumAttempts).toBe(300);
   expect(resolveRetry({ maximumAttempts: 3 })).toEqual({ ...RETRY_PRESETS.padrao, maximumAttempts: 3 });
 });
+
+test("resolveRetry validates presets and intervals (R11)", () => {
+  expect(() => resolveRetry("rapido" as any)).toThrow(/preset/);
+  expect(() => resolveRetry({ initialInterval: "1sec" })).toThrow(/initialInterval/);
+  expect(() => resolveRetry({ maximumInterval: "x" })).toThrow(/maximumInterval/);
+  expect(() => resolveRetry({ backoffCoefficient: 0 })).toThrow(/backoffCoefficient/);
+  expect(() => resolveRetry({ backoffCoefficient: -1 })).toThrow(/backoffCoefficient/);
+  expect(() => resolveRetry({ backoffCoefficient: Number.NaN })).toThrow(/backoffCoefficient/);
+  expect(() => resolveRetry({ maximumAttempts: -1 })).toThrow(/maximumAttempts/);
+  expect(() => resolveRetry({ maximumAttempts: 1.5 })).toThrow(/maximumAttempts/);
+  expect(() => resolveRetry({ unknownKey: 1 } as any)).toThrow(/unknownKey/);
+  // An explicit undefined keeps the default.
+  expect(resolveRetry({ initialInterval: undefined })).toEqual(RETRY_PRESETS.padrao);
+  expect(resolveRetry({ maximumAttempts: 0 }).maximumAttempts).toBe(0);
+});
+
+test("backoffMs treats attempt < 1 as the first attempt", () => {
+  expect(backoffMs(RETRY_PRESETS.padrao, 0)).toBe(1000);
+  expect(backoffMs(RETRY_PRESETS.padrao, -3)).toBe(1000);
+});

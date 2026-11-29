@@ -15,6 +15,8 @@ export type HandlerDef = {
     errors: Record<string, string>;
     /** Message written on the row for codes without an entry in `errors`. */
     defaultErrorMessage: string;
+    /** Message written for EXPIRED; undefined = `DEFAULT_EXPIRED_MESSAGE` (R14). */
+    expiredMessage?: string;
     uniqueAttr?: string;
     deadlineMs?: number;
     /** Max wait between request (`runAt ?? createdAt`) and start; undefined = 1 h, null = no limit. */
