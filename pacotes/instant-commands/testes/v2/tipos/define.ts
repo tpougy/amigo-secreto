@@ -10,8 +10,8 @@ const yes = <_T extends true>() => {};
 
 type Sortear = typeof schema.commands.sortear;
 yes<Eq<CommandArgs<Sortear>, { grupo: string; rodada: number }>>();
-yes<Eq<DeclaredErrorCode<Sortear>, "GRUPO_INEXISTENTE" | "RODADA_INVALIDA">>();
-yes<Eq<CommandErrorCode<Sortear>, "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "UNEXPECTED" | "EXPIRED" | "CANCELLED">>();
+yes<Eq<DeclaredErrorCode<Sortear>, "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "GRUPO_ENCERRADO">>();
+yes<Eq<CommandErrorCode<Sortear>, "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "GRUPO_ENCERRADO" | "UNEXPECTED" | "EXPIRED" | "CANCELLED">>();
 yes<Eq<CommandResult<Sortear>, { pares: number }>>();
 yes<Eq<Sortear["entity"], "sorteios">>();
 

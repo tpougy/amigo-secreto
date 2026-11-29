@@ -27,7 +27,7 @@ yes<Eq<NonNullable<typeof sortear.result>["pares"], number>>();
 yes<
   Eq<
     NonNullable<typeof sortear.error>["code"],
-    "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "UNEXPECTED" | "EXPIRED" | "CANCELLED"
+    "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "GRUPO_ENCERRADO" | "UNEXPECTED" | "EXPIRED" | "CANCELLED"
   >
 >();
 yes<Eq<typeof sortear.rejected, Rejection | null>>();

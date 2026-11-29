@@ -26,6 +26,7 @@ export const sortear = command({
   errors: {
     GRUPO_INEXISTENTE: "O grupo não existe mais.",
     RODADA_INVALIDA: "Rodada inválida.",
+    GRUPO_ENCERRADO: "O grupo está encerrado.",
   },
   rejected: {
     duplicate: "Já existe um pedido de sorteio para esta rodada.",
