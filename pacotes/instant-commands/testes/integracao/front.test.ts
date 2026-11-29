@@ -1,7 +1,7 @@
 // The front command store (`@instantdb/core`) against the real server (v2 test app).
 import { afterAll, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { createCommandStore, type CommandView } from "../../../src/front/store";
+import { createCommandStore, type CommandView } from "../../src/front/store";
 import { sortear } from "../app/schema";
 import { adminIC2, clienteCoreIC2, criarUsuarioIC2, esperarAte, novoPrefixo } from "../helpers";
 

@@ -32,8 +32,8 @@ export function linksOf(spec: CommandSpecV2): Record<string, LinkSpec> {
   return out;
 }
 
-/** The v1 view of a declaration (links, fields, bind, allow), to reuse v1's CEL checks and rule generation. */
-export function asV1Spec(decl: CommandDecl<any>): CommandSpec {
+/** The flat rule shape of a declaration (links, fields, bind, allow), for the CEL checks and the rule generation. */
+export function toRuleSpec(decl: CommandDecl<any>): CommandSpec {
   const spec = decl.spec as CommandSpecV2;
   const fields: Record<string, DataAttrDef<any, any, any, any>> = {};
   for (const [k, a] of Object.entries(spec.args ?? {})) if (isAttr(a)) fields[k] = a;
@@ -119,7 +119,7 @@ function declare<const S extends CommandSpecV2>(spec: S): CommandDecl<S> {
     deadlineMs,
     maxQueueAgeMs,
   } as CommandDecl<S>;
-  problems.push(...checkExpressions(asV1Spec(decl)));
+  problems.push(...checkExpressions(toRuleSpec(decl)));
   if (problems.length > 0) throw new CommandDefinitionError(decl.name, problems);
   return decl;
 }

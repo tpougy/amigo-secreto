@@ -1,8 +1,8 @@
 // Type test: `init` of instant-commands/svelte keeps the SDK types and adds a typed `useCommand`.
 import { id } from "@instantdb/core";
-import { init } from "../../../src/front/svelte.svelte";
-import { init as initCore } from "../../../src/front/core";
-import type { Rejection } from "../../../src/front/store";
+import { init } from "../../src/front/svelte.svelte";
+import { init as initCore } from "../../src/front/core";
+import type { Rejection } from "../../src/front/store";
 import schema from "../app/schema";
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

@@ -2,17 +2,16 @@
 // Roda contra o app de TESTE (amigo-secreto-teste). Ver pacotes/instant/perms.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id, lookup } from "@instantdb/admin";
-import { sendCommand } from "instant-commands/client";
-import { exclusaoConta, sorteio } from "../commands";
+import { exclusaoConta, sorteio } from "../schema";
 import {
   adminTeste,
-  adminTesteSemSchema,
   comoCliente,
-  esperarAte,
   criarGrupoTeste,
   criarUsuario,
   entrar,
+  enviar,
   erroDe,
+  esperarAte,
   limparTudo,
   novoPrefixo,
   simularWorker,
@@ -41,7 +40,7 @@ beforeAll(async () => {
   pO = await entrar(O, G.grupoId, G.codigo);
   pA = await entrar(A, G.grupoId, G.codigo);
   pB = await entrar(B, G.grupoId, G.codigo);
-  sorteioId = await sendCommand(O.db, sorteio, { rodada: 1, chave: `${G.grupoId}:1`, grupo: G.grupoId });
+  sorteioId = await enviar(O.db, sorteio, { rodada: 1, grupo: G.grupoId });
   await simularWorker(admin, sorteioId, [
     { doador: pA, receptor: pB },
     { doador: pB, receptor: pO },
@@ -147,7 +146,7 @@ describe("apagar grupo", () => {
 });
 
 // ---------------------------------------------------------------------------------------
-// Task 14: capa ($files), progresso por stream ($streams), pedido de exclusão e sair do grupo.
+// Task 14: capa ($files), pedido de exclusão e sair do grupo.
 
 describe("capa do grupo ($files)", () => {
   let O2: Usuario;
@@ -239,40 +238,6 @@ describe("capa do grupo ($files)", () => {
     expect(grupos[0]!.capa?.path).toBe(caminho);
   });
 
-  test("progresso do sorteio por stream: membro lê, estranho não", async () => {
-    const sorteioId = await sendCommand(O2.db, sorteio, { rodada: 1, chave: `${G2.grupoId}:1`, grupo: G2.grupoId });
-    const clientId = `sorteio-${sorteioId}`;
-    const w = admin.streams.createWriteStream({ clientId }).getWriter();
-    await w.write("embaralhando\n");
-    await w.write("pronto\n");
-    await w.close();
-    const ler = (u: Usuario) =>
-      comoCliente(u, async (db) => {
-        const leitor = db.streams.createReadStream({ clientId }).getReader();
-        let texto = "";
-        const prazo = setTimeout(() => void leitor.cancel().catch(() => {}), 5000);
-        try {
-          for (;;) {
-            const { value, done } = await leitor.read();
-            if (done) break;
-            texto += value;
-          }
-        } catch {
-          texto += "<erro>";
-        } finally {
-          clearTimeout(prazo);
-        }
-        return texto;
-      });
-    expect(await ler(M)).toBe("embaralhando\npronto\n");
-    expect(await ler(E)).not.toContain("pronto");
-    const semSchema = adminTesteSemSchema();
-    const { $streams } = await semSchema.query({ $streams: { $: { where: { clientId } } } });
-    expect($streams).toHaveLength(1);
-    await semSchema.transact($streams.map((s) => semSchema.tx.$streams[s.id]!.delete()));
-    await admin.transact(admin.tx.sorteios[sorteioId]!.delete());
-  });
-
   test("organizador apaga o grupo junto com a capa", async () => {
     await O2.db.transact([
       O2.db.tx.$files[lookup("path", caminho)]!.delete(),
@@ -294,12 +259,12 @@ describe("pedidosExclusao", () => {
   });
 
   test("o próprio usuário cria o pedido ligado a si e o vê; outro não vê", async () => {
-    pedido = await sendCommand(P.db, exclusaoConta, { usuario: P.id });
+    pedido = await enviar(P.db, exclusaoConta, { usuario: P.id });
     expect((await P.db.query({ pedidosExclusao: {} })).pedidosExclusao.map((x) => x.id)).toEqual([pedido]);
     expect((await Q.db.query({ pedidosExclusao: {} })).pedidosExclusao).toEqual([]);
   });
 
-  // Campos que o sendCommand grava; só o `status` varia.
+  // Campos que o enviar grava; só o `status` varia.
   const novo = (status: "pending" | "done") => ({
     status,
     attempts: 0,
@@ -335,7 +300,7 @@ describe("pedidosExclusao", () => {
 
   test("A não liga nem desliga o pedido de B pelo lado de $users", async () => {
     // P tem o `pedido`; Q tenta ligar/desligar pelo lado `$users` (e um terceiro pedido solto).
-    const solto = await sendCommand(Q.db, exclusaoConta, { usuario: Q.id });
+    const solto = await enviar(Q.db, exclusaoConta, { usuario: Q.id });
     for (const passo of [
       Q.db.tx.$users[P.id]!.link({ pedidosExclusao: solto }),
       Q.db.tx.$users[Q.id]!.link({ pedidosExclusao: pedido }),

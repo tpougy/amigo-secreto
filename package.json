@@ -5,7 +5,6 @@
   "workspaces": [
     "pacotes/*",
     "scripts/seed",
-    "infra/painel",
     "worker",
     "mcp",
     "app"

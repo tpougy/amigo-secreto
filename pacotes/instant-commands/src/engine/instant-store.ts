@@ -136,7 +136,7 @@ function stripUndefined(o: Record<string, unknown>, dropNull: boolean): Record<s
 
 type LinkInfo = { label: string; many: boolean };
 
-/** Resubscribe delays after a subscription error, as in v1 (`src/worker/subscription.ts`). */
+/** Resubscribe delays after a subscription error. */
 export const SUBSCRIBE_BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 
 const realTimers: Timers = {
@@ -424,7 +424,7 @@ export class InstantStore implements Store {
 
   /**
    * Live query on the entity's `pending` rows; every delivery passes the full current set
-   * (repeats are normal). Same re-delivery logic as v1: on an error the subscription is
+   * (repeats are normal). On an error the subscription is
    * closed and reopened after a backoff (1/2/5/10/30 s) that resets on the first good
    * delivery; a generation counter keeps a stale subscription from delivering. A reopened
    * subscription receives the current state, so rows that arrived meanwhile are delivered.

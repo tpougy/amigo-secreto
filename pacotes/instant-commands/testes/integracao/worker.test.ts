@@ -2,10 +2,10 @@
 // (v2 test app), with the organizer sending through the core front.
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { handler, init, type HandlerDef, type Passo } from "../../../src/admin";
-import { StoreTransientError, type EngineOp, type Store } from "../../../src/engine/store";
-import { uniqueValue } from "../../../src/define/unique";
-import { createCommandStore, type CommandView } from "../../../src/front/store";
+import { handler, init, type HandlerDef, type Passo } from "../../src/admin";
+import { StoreTransientError, type EngineOp, type Store } from "../../src/engine/store";
+import { uniqueValue } from "../../src/define/unique";
+import { createCommandStore, type CommandView } from "../../src/front/store";
 import schema, { reabrir, sortear } from "../app/schema";
 import "../app/worker-register";
 import { adminIC2, clienteCoreIC2, criarUsuarioIC2, esperarAte, novoPrefixo } from "../helpers";

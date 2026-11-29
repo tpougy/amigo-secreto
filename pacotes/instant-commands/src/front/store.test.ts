@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { sortear } from "../../testes/v2/app/schema";
+import { sortear } from "../../testes/app/schema";
 import { init as initCore } from "@instantdb/core";
 import { command } from "../define/command";
 import { i } from "@instantdb/core";

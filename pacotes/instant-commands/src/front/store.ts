@@ -127,7 +127,7 @@ export function connectionStatus(core: CoreLike): string | undefined {
   return (core as { _reactor?: { status?: string } })._reactor?.status;
 }
 
-/** The v1 shape `validateInput` reads: data args as fields, link args as links. */
+/** The flat rule shape `validateInput` reads: data args as fields, link args as links. */
 function inputShape(spec: CommandSpecV2): Command {
   const fields: Record<string, any> = {};
   for (const [k, a] of Object.entries(spec.args)) if (isAttr(a)) fields[k] = a;

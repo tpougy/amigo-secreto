@@ -4,9 +4,9 @@
 import { id, init } from "@instantdb/admin";
 // `init` do instant-commands/core: o cliente do @instantdb/core mais `commandStore` (o store do `useCommand`).
 import { init as initCliente } from "instant-commands/core";
-import { sendCommand } from "instant-commands/client";
-import schema from "../schema";
-import { reabertura } from "../commands";
+import { LinkArg, type CommandArgs, type CommandDecl } from "instant-commands";
+import { uniqueValue } from "instant-commands/schema";
+import schema, { reabertura } from "../schema";
 import { camposIniciais, gerarCodigo, type Par } from "@amigo/dominio";
 
 function exigir(nome: string): string {
@@ -21,15 +21,6 @@ export function adminTeste() {
     adminToken: exigir("INSTANT_TEST_ADMIN_TOKEN"),
     apiURI: exigir("INSTANT_API_URI"),
     schema,
-  });
-}
-
-/** Admin sem schema: para entidades de sistema fora do schema do app (ex.: `$streams`). */
-export function adminTesteSemSchema() {
-  return init({
-    appId: exigir("INSTANT_TEST_APP_ID"),
-    adminToken: exigir("INSTANT_TEST_ADMIN_TOKEN"),
-    apiURI: exigir("INSTANT_API_URI"),
   });
 }
 
@@ -158,9 +149,35 @@ export async function simularWorker(a: Admin, sorteioId: string, pares: Par[]): 
   ]);
 }
 
-/** O organizador pede a reabertura do grupo (`sendCommand`, como o botão "Reabrir"). Devolve o id. */
+/**
+ * Grava, como o usuário, a linha `pending` do command: o mesmo `create` que o `useCommand` faz
+ * (args, `chave` do `unique` calculada, links). `campos` sobrescreve atributos (ex.: uma `chave`
+ * errada de propósito). Devolve o id; uma recusa do Instant é lançada (ver `tipoErro`).
+ */
+export async function enviar<D extends CommandDecl<any>>(
+  db: AdminComo,
+  decl: D,
+  args: CommandArgs<D>,
+  campos: Record<string, unknown> = {},
+): Promise<string> {
+  const valores = args as Record<string, unknown>;
+  const dados: Record<string, unknown> = { status: "pending", attempts: 0, createdAt: Date.now() };
+  const links: Record<string, string> = {};
+  for (const [nome, arg] of Object.entries(decl.spec.args as Record<string, unknown>)) {
+    if (arg instanceof LinkArg) links[nome] = valores[nome] as string;
+    else if (valores[nome] !== undefined) dados[nome] = valores[nome];
+  }
+  if (decl.uniqueAttr) dados[decl.uniqueAttr] = uniqueValue(decl, valores);
+  const commandId = id();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const passo = (db.tx as any)[decl.entity][commandId].create({ ...dados, ...campos });
+  await db.transact(Object.keys(links).length > 0 ? passo.link(links) : passo);
+  return commandId;
+}
+
+/** O organizador pede a reabertura do grupo (como o botão "Reabrir"). Devolve o id. */
 export async function pedirReabertura(org: Usuario, grupoId: string): Promise<string> {
-  return sendCommand(org.db, reabertura, { grupo: grupoId });
+  return enviar(org.db, reabertura, { grupo: grupoId });
 }
 
 /**
@@ -218,7 +235,7 @@ export type Cliente = ReturnType<typeof initCliente<typeof schema>>;
 
 /**
  * Roda `fn` com o SDK cliente (`@instantdb/core`, com o `commandStore` do instant-commands), logado
- * como o usuário: o mesmo caminho do navegador (regras, upload de arquivo, streams, commands). O core só liga fora do navegador se achar um
+ * como o usuário: o mesmo caminho do navegador (regras, upload de arquivo, commands). O core só liga fora do navegador se achar um
  * `window`; o storage é em memória e a rede é sempre "online". Tudo é desfeito ao final.
  */
 export async function comoCliente<T>(u: Usuario, fn: (db: Cliente) => Promise<T>): Promise<T> {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { i } from "@instantdb/core";
-import testSchema, { sortear, reabrir } from "../../testes/v2/app/schema";
+import testSchema, { sortear, reabrir } from "../../testes/app/schema";
 import { CommandDefinitionError } from "../errors";
 import { command } from "./command";
 import { engineEntities, schema } from "./schema";

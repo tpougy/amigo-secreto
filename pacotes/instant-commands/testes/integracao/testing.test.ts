@@ -2,8 +2,8 @@
 // on the server, and the view is read back as that user.
 import { afterAll, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { handler, type Passo } from "../../../src/admin";
-import { testCommand } from "../../../src/admin/testing";
+import { handler, type Passo } from "../../src/admin";
+import { testCommand } from "../../src/admin/testing";
 import schema, { reabrir, sortear } from "../app/schema";
 import "../app/worker-register";
 import { adminIC2, criarUsuarioIC2, novoPrefixo } from "../helpers";

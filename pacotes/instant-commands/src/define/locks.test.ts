@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { i } from "@instantdb/core";
-import { sortear, reabrir } from "../../testes/v2/app/schema";
+import { sortear, reabrir } from "../../testes/app/schema";
 import { command } from "./command";
 import { semCommandAberto } from "./locks";
 

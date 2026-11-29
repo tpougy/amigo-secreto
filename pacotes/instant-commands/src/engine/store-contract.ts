@@ -1,6 +1,6 @@
 // Store contract: the semantics every Store must share (MemoryStore is the reference,
 // InstantStore is production). Run by memory-store.contract.test.ts and by
-// testes/v2/integracao/instant-store.test.ts against the real server.
+// testes/integracao/instant-store.test.ts against the real server.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execute, type Outcome } from "./executor";
 import type { HandlerDef, StepCtx } from "./handler-def";

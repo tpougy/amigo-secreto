@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import rules from "../../testes/v2/app/perms";
-import testSchema from "../../testes/v2/app/schema";
+import rules from "../../testes/app/perms";
+import testSchema from "../../testes/app/schema";
 import { CommandDefinitionError } from "../errors";
 import { perms } from "./perms";
 

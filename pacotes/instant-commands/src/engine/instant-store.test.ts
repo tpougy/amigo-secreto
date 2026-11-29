@@ -25,7 +25,7 @@ describe("classifyInstantError", () => {
   });
 });
 
-describe("InstantStore.subscribePending re-delivery (v1 logic)", () => {
+describe("InstantStore.subscribePending re-delivery", () => {
   type Cb = (payload: any) => void;
   function fakeDb() {
     const subs: { cb: Cb; closed: boolean }[] = [];

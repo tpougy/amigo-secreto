@@ -214,9 +214,13 @@ async function main(): Promise<void> {
   const participantes: string[] = [];
   let falha: unknown;
   try {
-    passo(`prefixo ${PREFIXO}`);
-    // 1. organizador e 3 participantes
-    const [org, ...outros] = await Promise.all([0, 1, 2, 3].map(criarUsuario));
+    passo(`alvo ${ALVO}, prefixo ${PREFIXO}`);
+    // 1. organizador e 3 participantes. `allSettled`: se um falhar, espera os outros terminarem antes
+    // da limpeza (senão um usuário criado depois dela sobraria).
+    const criados = await Promise.allSettled([0, 1, 2, 3].map(criarUsuario));
+    const recusa = criados.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (recusa) throw recusa.reason;
+    const [org, ...outros] = criados.map((r) => (r as PromiseFulfilledResult<Usuario>).value);
     const retardatario = await criarUsuario(4);
     const usuarios = [org!, ...outros];
     passo(`1. ${usuarios.length} usuários criados (organizador + 3)`);

@@ -1,72 +1,121 @@
-import type { InstantAdminDatabase } from "@instantdb/admin";
-import * as ic from "../../src/worker";
-import { defineHandler, fail, type CommandHandle } from "../../src/worker";
-import { sortear } from "../app/commands";
-import type { TestSchema } from "../app/schema";
+// Type test: `handler()` types steps, `fail` codes, `ctx.steps.*` arguments and the `run` result from the
+// declaration; `init` of instant-commands/admin keeps the admin SDK types and adds the worker methods.
+import { id } from "@instantdb/admin";
+import { cron, handler, init, type Passo } from "../../src/admin";
+import schema, { reabrir, sortear } from "../app/schema";
+import "../app/worker-register";
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const yes = <_T extends true>() => {};
 
-declare const g: { id: string } | undefined;
+type Carga = { grupoId: string; rodada: number; participantes: string[] };
 
-function _narrowing() {
-  if (!g) fail("x");
-  g.id;
+async function carregar(s: Passo<typeof sortear>, grupo: string, rodada: number): Promise<Carga> {
+  // s.db is the admin db typed with the registered schema.
+  const { grupos } = await s.db.query({ grupos: { $: { where: { id: grupo } }, participantes: {} } });
+  const g = grupos[0];
+  if (!g) return s.fail("GRUPO_INEXISTENTE");
+  // @ts-expect-error not a declared error code
+  if (g.status === "x") return s.fail("NAO_EXISTE");
+  // @ts-expect-error reserved codes are the engine's, not the handler's
+  if (g.status === "y") return s.fail("UNEXPECTED");
+  yes<Eq<typeof g.titulo, string>>();
+  return { grupoId: g.id, rodada, participantes: g.participantes.map((p) => p.id) };
 }
 
-function _narrowingNamespace() {
-  if (!g) ic.fail("x");
-  g.id;
+function gravar(s: Passo<"sortear">, carga: Carga) {
+  // @ts-expect-error `done` takes the declared result
+  s.done([], { pares: "x" });
+  return s.done([s.db.tx.grupos[carga.grupoId]!.update({ status: "sorteado" }, { upsert: false })], {
+    pares: carga.participantes.length,
+  });
 }
 
-defineHandler(sortear, async ({ command, step }) => {
-  yes<Eq<typeof command.rodada, number>>();
-  yes<Eq<typeof command.chave, string>>();
-  const n = await step.run("n", () => 3);
-  yes<Eq<typeof n, number>>();
-  command.complete({ pares: 3 });
-  // @ts-expect-error wrong result type
-  command.complete({ pares: "3" });
-  return { pares: n };
-});
+function marcar(s: Passo<typeof sortear>, n: number) {
+  return s.commit([s.db.tx.notas[id()]!.create({ chave: "k", valor: n, criadaEm: 1 })], { marcados: n });
+}
 
-// @ts-expect-error handler result must match the command's result
-defineHandler(sortear, async () => ({ pares: "x" }));
-
-declare const h: CommandHandle<typeof sortear>;
-yes<Eq<typeof h.id, string & { readonly __command: "sortear" }>>();
-
-defineHandler(sortear, async () => {}, {
-  onFailure: (ctx) => {
-    if (ctx.reason === "invalid_input") {
-      yes<Eq<typeof ctx.command.chave, unknown>>();
-      return [];
-    }
-    yes<Eq<typeof ctx.command.chave, string>>();
-    yes<Eq<typeof ctx.error, string>>();
-    return [ctx.db.tx.sorteios[ctx.command.id]!.update({ chave: `${ctx.command.chave}:erro` })];
+const def = handler(sortear, {
+  retry: "longo",
+  queue: { by: "grupo" },
+  steps: { carregar, gravar, marcar },
+  async run(ctx, args) {
+    yes<Eq<typeof args, { grupo: string; rodada: number }>>();
+    const carga = await ctx.steps.carregar(args.grupo, args.rodada);
+    yes<Eq<typeof carga, Carga>>();
+    // @ts-expect-error `carregar` takes (grupo, rodada) without `s`
+    await ctx.steps.carregar(ctx, args.grupo, args.rodada);
+    // @ts-expect-error `rodada` is a number
+    await ctx.steps.carregar(args.grupo, "1");
+    // @ts-expect-error missing `rodada`
+    await ctx.steps.carregar(args.grupo);
+    const m = await ctx.steps.marcar(2);
+    yes<Eq<typeof m, { marcados: number }>>();
+    const pontual = await ctx.step("pontual", (_s, x: number) => x + 1, 1);
+    yes<Eq<typeof pontual, number>>();
+    await ctx.sleep("1s");
+    ctx.progress("sorteando");
+    ctx.schedule.after("1h", schema.commands.reabrir, { grupo: args.grupo }, { key: "r" });
+    // @ts-expect-error args of the scheduled command
+    ctx.schedule.after("1h", schema.commands.reabrir, { outro: 1 }, { key: "r" });
+    return ctx.steps.gravar(carga);
+  },
+  onFailure(f) {
+    yes<Eq<typeof f.code, "GRUPO_INEXISTENTE" | "RODADA_INVALIDA" | "GRUPO_ENCERRADO" | "UNEXPECTED" | "EXPIRED" | "CANCELLED">>();
+    return [];
   },
 });
-// @ts-expect-error must return transaction chunks
-defineHandler(sortear, async () => {}, { onFailure: () => "x" });
-// async hook is accepted
-defineHandler(sortear, async () => {}, { onFailure: async () => [] });
+void def;
 
-// Bound to the app schema: ctx.db carries it.
-const { defineHandler: defineAppHandler } = ic.initCommands<TestSchema>();
-defineAppHandler(sortear, async () => {}, {
-  onFailure: (ctx) => {
-    yes<Eq<typeof ctx.db, InstantAdminDatabase<TestSchema>>>();
-    if (ctx.reason === "invalid_input") {
-      yes<Eq<typeof ctx.command.chave, unknown>>();
-      return [];
-    }
-    yes<Eq<typeof ctx.command.chave, string>>();
-    yes<Eq<typeof ctx.error, string>>();
-    return [ctx.db.tx.sorteios[ctx.command.id]!.update({ chave: `${ctx.command.chave}:erro` })];
+// The value returned by `run` must match `result`.
+handler(sortear, {
+  steps: {},
+  async run() {
+    return { pares: 1 };
   },
 });
-// @ts-expect-error must return transaction chunks
-defineAppHandler(sortear, async () => {}, { onFailure: () => "x" });
-// async hook is accepted
-defineAppHandler(sortear, async () => {}, { onFailure: async () => [] });
+handler(sortear, {
+  steps: {},
+  // @ts-expect-error `pares` is a number
+  async run() {
+    return { pares: "x" };
+  },
+});
+handler(reabrir, {
+  steps: {},
+  async run() {},
+});
+handler(sortear, {
+  // @ts-expect-error `queue.by` must be an arg
+  queue: { by: "outro" },
+  steps: {},
+  async run() {},
+});
+handler(sortear, {
+  // @ts-expect-error a step written for another command
+  steps: { s: (s: Passo<typeof reabrir>) => s.fail("GRUPO_INEXISTENTE" as never) },
+  async run() {},
+});
+
+cron({
+  name: "limpar",
+  schedule: "0 3 * * *",
+  timezone: "America/Sao_Paulo",
+  steps: { contar: async (s, n: number) => (await s.db.query({ notas: {} })).notas.length + n },
+  async run(ctx) {
+    const n = await ctx.steps.contar(1);
+    yes<Eq<typeof n, number>>();
+    // @ts-expect-error cron contexts have no command
+    void ctx.command;
+  },
+});
+
+const db = init({ appId: "x", adminToken: "y", schema });
+db.handle(def);
+db.cron(cron({ name: "c", schedule: "* * * * *", async run() {} }));
+void db.startWorker({ concurrency: 1, handleSignals: false });
+void db.stopWorker();
+// The admin SDK is still there, typed.
+void db.query({ grupos: {} }).then((r) => yes<Eq<(typeof r.grupos)[number]["titulo"], string>>());
+// @ts-expect-error unknown entity
+void db.query({ inexistente: {} });

@@ -10,11 +10,10 @@ COPY pacotes/dominio/package.json pacotes/dominio/
 COPY pacotes/instant/package.json pacotes/instant/
 COPY pacotes/instant-commands/package.json pacotes/instant-commands/
 COPY worker/package.json worker/
-COPY infra/painel/package.json infra/painel/
 RUN bun install --frozen-lockfile --production --filter amigo-secreto --filter @amigo/worker --filter instant-commands && rm -rf /root/.bun/install/cache
 
-# Do @amigo/instant, só schema e commands: o kit de teste (@amigo/instant/teste) não entra em produção.
-COPY pacotes/instant/schema.ts pacotes/instant/commands.ts pacotes/instant/
+# Do @amigo/instant, só o schema: o kit de teste (@amigo/instant/teste) não entra em produção.
+COPY pacotes/instant/schema.ts pacotes/instant/
 # Da instant-commands, só o código (sem testes nem README).
 COPY pacotes/instant-commands/src pacotes/instant-commands/src
 COPY pacotes/dominio pacotes/dominio

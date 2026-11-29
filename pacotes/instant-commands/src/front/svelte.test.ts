@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { compileModule } from "svelte/compiler";
-import { sortear } from "../../testes/v2/app/schema";
+import { sortear } from "../../testes/app/schema";
 
 // Svelte's client runtime (untyped internal module; the compiled adapter imports the same one).
 const RUNTIME: string = "svelte/internal/client";

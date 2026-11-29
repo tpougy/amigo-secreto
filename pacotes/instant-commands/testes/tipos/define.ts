@@ -2,7 +2,7 @@
 // generated entities/links typed.
 import { id } from "@instantdb/core";
 import { init } from "@instantdb/svelte";
-import type { CommandArgs, CommandErrorCode, CommandResult, DeclaredErrorCode } from "../../../src/index";
+import type { CommandArgs, CommandErrorCode, CommandResult, DeclaredErrorCode } from "../../src/index";
 import schema from "../app/schema";
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

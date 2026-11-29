@@ -3,9 +3,9 @@
 // each test then deletes only what its own harness created.
 import { beforeAll, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { InstantStore, scheduleId } from "../../../src/engine/instant-store";
-import { StoreUniqueError, type CommandRow } from "../../../src/engine/store";
-import { describeStoreContract } from "../../../src/engine/store-contract";
+import { InstantStore, scheduleId } from "../../src/engine/instant-store";
+import { StoreUniqueError, type CommandRow } from "../../src/engine/store";
+import { describeStoreContract } from "../../src/engine/store-contract";
 import { adminIC2, novoPrefixo } from "../helpers";
 
 const prefixo = novoPrefixo("store");

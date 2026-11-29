@@ -1,13 +1,13 @@
 // `perms()`: the app's rules plus the rules generated for its commands and the engine entities.
-// Reuses v1's `mergePerms` (rate limit first, update/unlink "false", link only at creation, reverse
-// sides) and replaces each command's `create` with the v2 expression.
-import type { InstantRules } from "@instantdb/core";
+// `mergePerms` (rules.ts) adds each command's rules (rate limit first, update/unlink "false", link
+// only at creation, reverse sides); here each command's `create` gets the full expression.
+import type { InstantRules, InstantSchemaDef } from "@instantdb/core";
 import type { Command } from "../command";
 import { CommandDefinitionError } from "../errors";
-import { mergePerms } from "../perms";
-import { asV1Spec } from "./command";
+import { toRuleSpec } from "./command";
 import { CLIENT_NULL_ATTRS, ENGINE_ENTITIES } from "./fields";
 import type { CommandDecl, CommandSpecV2 } from "./types";
+import { mergePerms } from "./rules";
 import { uniqueCheck } from "./unique";
 
 export { semCommandAberto } from "./locks";
@@ -33,18 +33,21 @@ export function createRule(decl: CommandDecl<any>): string {
   return terms.join(" && ");
 }
 
-export function perms<S extends { commands: Record<string, CommandDecl<any>> }>(
+/**
+ * The app's rules (`base`, typed with the app's schema, so `$rateLimits`, `$users`, `$files`... are
+ * accepted) plus the generated ones. Throws when `base` defines an engine entity or a command's rules.
+ */
+export function perms<S extends InstantSchemaDef<any, any, any> & { commands: Record<string, CommandDecl<any>> }>(
   schema: S,
-  base: InstantRules<any>,
-): InstantRules<any> {
+  base: InstantRules<S>,
+): InstantRules<S> {
   const b = base as Record<string, unknown>;
   const problems = ENGINE_ENTITIES.filter((e) => e in b).map((e) => `perms already defines "${e}", which belongs to the engine`);
   if (problems.length > 0) throw new CommandDefinitionError("perms", problems);
 
   const decls = Object.values(schema.commands);
-  const v1 = decls.map((d) => asV1Spec(d) as Command);
-  const out = mergePerms(b, v1 as any) as Record<string, any>;
+  const out = mergePerms(b, decls.map((d) => toRuleSpec(d) as Command));
   for (const d of decls) out[d.entity].allow.create = createRule(d);
   for (const e of ENGINE_ENTITIES) out[e] = { allow: { ...FALSE_ALL } };
-  return out as InstantRules<any>;
+  return out as InstantRules<S>;
 }

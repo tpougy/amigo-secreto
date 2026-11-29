@@ -1,5 +1,5 @@
 // O build do navegador não pode levar código do worker: o admin/motor do instant-commands, o
-// `@instantdb/admin` (ou o openworkflow do v1) nem o nome do segredo do sorteio. Roda `vite build`
+// `@instantdb/admin` nem o nome do segredo do sorteio. Roda `vite build`
 // com source maps (só para ler a lista de módulos de cada chunk) e apaga os .map no fim.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -12,11 +12,9 @@ const SAIDA = join(APP, "build");
 /** Módulos que nunca podem entrar no bundle (caminhos dos `sources` dos source maps). */
 const MODULOS_PROIBIDOS = [
   /instant-commands\/src\/admin\//,
-  /instant-commands\/src\/worker\//,
   // `engine/retry.ts` é puro (as declarações validam durações com ele); o resto do motor não entra.
   /instant-commands\/src\/engine\/(?!retry\.ts$)/,
   /@instantdb\/admin\//,
-  /\/openworkflow\//,
 ];
 /** Textos que nunca podem aparecer no JS servido. */
 const TEXTOS_PROIBIDOS = ["SORTEIO_SEGREDO", "@instantdb/admin", "instant-commands/src/admin"];

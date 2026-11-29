@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { i } from "@instantdb/core";
-import { sortear } from "../testes/sortear";
-import { CommandDefinitionError, defineCommand } from "./index";
-import { mergePerms } from "./perms";
+import { ruleSpec, sortear } from "../../testes/sortear";
+import { CommandDefinitionError } from "../errors";
+import { mergePerms } from "./rules";
 
 const base = { grupos: { allow: { view: "true", link: {}, unlink: {} } } };
 const p = mergePerms(base, [sortear]);
@@ -40,7 +40,7 @@ test("creates the reverse entity when the base lacks it", () => {
 test("rate limit bucket under the entity key", () =>
   expect(p.$rateLimits.sorteios).toEqual(sortear.rateLimit!));
 
-const simple = defineCommand({
+const simple = ruleSpec({
   name: "nota",
   entity: "notas",
   fields: { titulo: i.string() },
@@ -100,8 +100,8 @@ describe("conflicts", () => {
 });
 
 describe("a command whose link points at another command's entity", () => {
-  const owner = defineCommand({ name: "owner", entity: "owners", fields: {}, allow: { create: "true", view: "true" } });
-  const pointer = defineCommand({
+  const owner = ruleSpec({ name: "owner", entity: "owners", fields: {}, allow: { create: "true", view: "true" } });
+  const pointer = ruleSpec({
     name: "pointer",
     entity: "pointers",
     fields: {},

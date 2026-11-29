@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sortear, reabrir } from "../../testes/v2/app/schema";
+import { sortear, reabrir } from "../../testes/app/schema";
 import { uniqueCheck, uniqueValue } from "./unique";
 
 test("uniqueValue joins link ids and integers in the declared order", () => {

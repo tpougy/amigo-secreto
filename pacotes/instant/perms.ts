@@ -249,24 +249,4 @@ const rules = {
   },
 } satisfies InstantRules<AppSchema>;
 
-// `$streams` é entidade de sistema fora do schema do app, então fica fora do `satisfies`.
-const regrasStreams = {
-  // Progresso do sorteio (`sorteio-<sorteioId>`): só o worker (admin) escreve; lê quem é membro
-  // ou organizador do grupo do sorteio.
-  $streams: {
-    bind: {
-      sorteioDoStream: "data.clientId.startsWith('sorteio-') ? data.clientId.substring(8) : ''",
-    },
-    allow: {
-      view:
-        "auth.id != null && (sorteioDoStream in auth.ref('$user.participacoes.grupo.sorteios.id') || sorteioDoStream in auth.ref('$user.gruposOrganizados.sorteios.id'))",
-      create: "false",
-      update: "false",
-      delete: "false",
-    },
-  },
-};
-
-// `perms()` tipa a base como `InstantRules<any>`, cujo índice não aceita o `$rateLimits` (só o
-// `InstantRules<AppSchema>` tipado aceita); o `satisfies` acima já conferiu a forma.
-export default { ...perms(schema, rules as unknown as InstantRules<any>), ...regrasStreams };
+export default perms(schema, rules);

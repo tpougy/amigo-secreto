@@ -134,9 +134,8 @@ function wrapCtx<C extends Pick<RunCtx, "schedule" | "step">>(ctx: C, wrapStep: 
 function resultChecker(decl: CommandDecl<any>): ((ret: unknown, implicit: boolean) => unknown) | null {
   const spec = decl.spec as CommandSpecV2;
   if (!isStandardSchema(spec.result)) return null;
-  const shape = { name: decl.name, result: spec.result } as unknown as Parameters<typeof validateResult>[0];
   const check = (value: unknown) => {
-    const r = validateResult(shape, value);
+    const r = validateResult(decl.name, spec.result, value);
     if (!r.ok) throw new CommandResultError(r.issues);
     return r.value;
   };

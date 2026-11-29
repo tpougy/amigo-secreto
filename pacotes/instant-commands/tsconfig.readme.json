@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "include": ["testes/v2/tipos/readme.ts"] }
+{ "extends": "../../tsconfig.base.json", "include": ["testes/tipos/readme.ts"] }
