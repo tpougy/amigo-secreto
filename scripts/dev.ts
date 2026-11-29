@@ -5,7 +5,7 @@
 // Logs com prefixo; Ctrl+C encerra tudo. As variáveis vêm do carregamento automático do Bun
 // (rode da raiz). Nunca imprime tokens. SORTEIO_SEGREDO vem do ambiente: sem ele o worker sai
 // com o log dele, que aparece aqui.
-import { mkdirSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import { join } from "node:path";
 
 const raiz = join(import.meta.dir, "..");
@@ -24,8 +24,6 @@ const appId = exigir("INSTANT_DEV_APP_ID");
 const token = exigir("INSTANT_DEV_ADMIN_TOKEN");
 const apiUri = exigir("INSTANT_API_URI");
 const wsUri = env.INSTANT_WS_URI ?? `${apiUri.replace(/^http/, "ws")}/runtime/session`;
-
-mkdirSync(join(raiz, ".dev"), { recursive: true });
 
 type Proc = ReturnType<typeof Bun.spawn>;
 const filhos = new Set<Proc>();
@@ -85,6 +83,9 @@ async function push() {
 }
 
 await push();
+// Ctrl+C durante o push inicial: não sobe worker nem front; `encerrar` já está saindo.
+// (Top-level `return` não vale em módulo ES: espera para sempre.)
+if (encerrando) await new Promise(() => {});
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(join(raiz, "pacotes/instant"), { recursive: true }, (_ev, arquivo) => {
@@ -97,7 +98,6 @@ const dev = {
   INSTANT_APP_ID: appId,
   INSTANT_ADMIN_TOKEN: token,
   NODE_ENV: "development",
-  OW_DB: join(raiz, ".dev/ow.db"),
 };
 rodar("worker", ["bun", "--watch", "worker/main.ts"], raiz, dev);
 rodar("front", ["bunx", "--bun", "vite", "dev"], join(raiz, "app"), {

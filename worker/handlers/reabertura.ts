@@ -71,6 +71,3 @@ export const reabertura = handler(schema.commands.reabertura, {
     return ctx.steps.reabrir(grupoId);
   },
 });
-
-// Ponte até a Tarefa 4: o main.ts v1 ainda registra o handler OpenWorkflow.
-export { criarReaberturaHandler } from "./legado/reabertura";

@@ -88,6 +88,3 @@ export const exclusaoConta = handler(schema.commands["exclusao-conta"], {
     return ctx.steps.apagarUsuario(usuario ?? null, resumo);
   },
 });
-
-// Ponte até a Tarefa 4: o main.ts v1 ainda registra o handler OpenWorkflow.
-export { criarExclusaoContaHandler } from "./legado/exclusaoConta";

@@ -127,6 +127,3 @@ export function sorteio(opcoes: { segredo: string }) {
     },
   });
 }
-
-// Ponte até a Tarefa 4: o main.ts v1 ainda registra o handler OpenWorkflow.
-export { aoFalharSorteio, criarSorteioHandler } from "./legado/sorteio";
