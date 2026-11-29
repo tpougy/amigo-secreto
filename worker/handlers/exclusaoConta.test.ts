@@ -3,11 +3,11 @@
 // próprios ids.
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
-import { runCommand, testCommand } from "instant-commands/testing";
+import { MemoryStore, runCommand, testCommand } from "instant-commands/testing";
 import { APELIDO_REMOVIDO, caminhoCapa } from "@amigo/dominio";
 import schema from "@amigo/instant";
 import { adminTeste, criarGrupoTeste, criarUsuario, entrar, limparTudo, novoPrefixo, simularWorker, type Usuario } from "@amigo/instant/teste";
-import { exclusaoConta } from "./exclusaoConta";
+import { exclusaoConta, fatia } from "./exclusaoConta";
 
 setDefaultTimeout(60_000);
 
@@ -101,6 +101,116 @@ describe("handler exclusao-conta (testCommand)", () => {
     expect(r.respostas).toEqual([]);
     expect(r.grupos.map((g) => g.id).sort()).toEqual([g1.grupoId, g2.grupoId].sort());
     expect(r.$files).toEqual([]);
+  });
+});
+
+/** Operação de banco do `s.db` falso de `contaGrande`. */
+type Op = { entity: string; id: string; op: "update" | "delete"; unlink?: Record<string, string> };
+
+/**
+ * Uma conta grande em memória: `participacoes` participações em grupos sorteados (uma resposta
+ * cada) e `organizados` grupos organizados. O `s.db` falso lê esse estado; o MemoryStore aplica nele
+ * as operações de cada commit, para a fatia seguinte replanejar a partir do estado novo.
+ */
+function contaGrande(usuarioId: string, participacoes: number, organizados: number) {
+  const parts = new Map<string, { grupoId: string; respostas: Set<string>; ligado: boolean }>();
+  const grupos = new Set<string>();
+  for (let k = 0; k < participacoes; k++) parts.set(`p${k}`, { grupoId: `g${k}`, respostas: new Set([`r${k}`]), ligado: true });
+  for (let k = 0; k < organizados; k++) grupos.add(`o${k}`);
+  const respostas = new Map([...parts.values()].flatMap((p) => [...p.respostas].map((r) => [r, p] as const)));
+  let apagouUsuario = false;
+  const tx = new Proxy({}, {
+    get: (_, entity: string) =>
+      new Proxy({}, {
+        get: (_, id: string) => ({
+          update: () => {
+            const op: Op = { entity, id, op: "update" };
+            return Object.assign(op, { unlink: (l: Record<string, string>) => Object.assign(op, { unlink: l }) });
+          },
+          delete: (): Op => ({ entity, id, op: "delete" }),
+        }),
+      }),
+  });
+  const db = {
+    tx,
+    query: async () => ({
+      $users: [{
+        participacoes: [...parts.entries()].filter(([, p]) => p.ligado).map(([pid, p]) => ({
+          id: pid,
+          grupo: { id: p.grupoId, status: "sorteado", rodadaAtual: 1, rodadaBase: null },
+          respostas: [...p.respostas].map((r) => ({ id: r })),
+        })),
+        gruposOrganizados: [...grupos].map((g) => ({ id: g })),
+      }],
+    }),
+    auth: { deleteUser: async () => void (apagouUsuario = true) },
+  };
+  const commits: number[] = [];
+  class Store extends MemoryStore {
+    override async transact(ops: Parameters<MemoryStore["transact"]>[0]): Promise<void> {
+      await super.transact(ops);
+      const negocio = ops.flatMap((o) => (o.op === "business" ? [o.chunk as Op] : []));
+      if (negocio.length) commits.push(negocio.length);
+      for (const c of negocio) {
+        if (c.entity === "respostas") respostas.get(c.id)?.respostas.delete(c.id);
+        else if (c.entity === "participantes" && c.unlink) parts.get(c.id)!.ligado = false;
+        else if (c.entity === "grupos") grupos.delete(c.id);
+      }
+    }
+  }
+  return {
+    db,
+    store: new Store(),
+    commits,
+    restante: () => ({
+      ligadas: [...parts.values()].filter((p) => p.ligado).length,
+      respostas: [...parts.values()].reduce((n, p) => n + p.respostas.size, 0),
+      grupos: grupos.size,
+      apagouUsuario,
+    }),
+  };
+}
+
+describe("handler exclusao-conta (fatias de limparDados)", () => {
+  test("plano com mais de 500 operações → fatias limpar:1, limpar:2 de até 450; done com o resumo do plano inteiro", async () => {
+    // 300 participações sorteadas × (1 resposta + 1 update) + 10 grupos × (capa + grupo) = 620 operações.
+    const usuarioId = id();
+    const c = contaGrande(usuarioId, 300, 10);
+    const { outcome, store } = await runCommand(exclusaoConta, { usuario: usuarioId }, { db: c.db, store: c.store });
+    expect(outcome).toEqual({ kind: "done", result: { anonimizadas: 300, semRefazer: 0, apagadas: 0, grupos: 10 } });
+    expect(c.commits).toEqual([450, 170]);
+    expect(c.restante()).toEqual({ ligadas: 0, respostas: 0, grupos: 0, apagouUsuario: true });
+    const chaves = [...store.steps.values()].map((r) => r.key);
+    const tem = (passo: string) => chaves.some((k) => k.endsWith(`:${passo}`));
+    expect([tem("limpar:1"), tem("limpar:2"), tem("limpar:3"), tem("apagarUsuario")]).toEqual([true, true, false, true]);
+  });
+
+  test("testCommand com fatias de 2 operações: várias fatias, conta e dados apagados", async () => {
+    const original = fatia.ops;
+    fatia.ops = 2;
+    try {
+      const [x, o] = await Promise.all([criarUsuario(PREFIXO), criarUsuario(PREFIXO)]);
+      // Dois grupos abertos de O (X participa e responde) + dois grupos de X: 2 + 2×2 = 6 operações.
+      const ga = await criarGrupoTeste(o);
+      const gb = await criarGrupoTeste(o);
+      const pa = await entrar(x, ga.grupoId, ga.codigo);
+      const pb = await entrar(x, gb.grupoId, gb.codigo);
+      const ra = await responder(x, pa, ga.grupoId);
+      const [gx1, gx2] = await Promise.all([criarGrupoTeste(x), criarGrupoTeste(x)]);
+      const comoX = { transact: (c: unknown) => x.db.transact(c as never), query: (q: unknown) => admin.query(q as never) };
+      const v = await testCommand(schema, [exclusaoConta], admin).as({ db: comoX }).send("exclusao-conta", { usuario: x.id });
+      expect(v.status).toBe("done");
+      expect(v.result).toEqual({ anonimizadas: 0, semRefazer: 0, apagadas: 2, grupos: 2 });
+      const r = await admin.query({
+        $users: { $: { where: { id: x.id } } },
+        participantes: { $: { where: { id: { $in: [pa, pb] } } } },
+        respostas: { $: { where: { id: ra } } },
+        grupos: { $: { where: { id: { $in: [gx1.grupoId, gx2.grupoId] } } } },
+      });
+      expect([r.$users.length, r.participantes.length, r.respostas.length, r.grupos.length]).toEqual([0, 0, 0, 0]);
+    } finally {
+      fatia.ops = original;
+    }
   });
 });
 

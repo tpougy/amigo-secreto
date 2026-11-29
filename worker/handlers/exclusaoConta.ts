@@ -1,6 +1,6 @@
 // Handler `exclusao-conta` (instant-commands v2): do pedido criado pela pessoa em /conta à conta
 // apagada. O cliente não pode apagar `$users` (regra "false"), então o worker, como admin,
-// executa o plano de `planoApagarConta` (@amigo/dominio). O usuário é apagado no último passo,
+// executa o plano de `planoApagarConta` (@amigo/dominio), em fatias de até 450 operações. O usuário é apagado no último passo,
 // antes do `done`: se esse passo esgotar as tentativas, o pedido fica `failed` e o reprocessamento
 // diário cria um novo. O pedido sobrevive ao usuário (sem cascata). Saídas de passo: só contagens.
 import { lookup } from "@instantdb/admin";
@@ -43,33 +43,50 @@ async function dadosDaConta(s: S, usuarioId: string): Promise<DadosConta> {
 }
 
 /**
- * Passo `limparDados`: participações e grupos num `s.commit` só, a partir do estado ATUAL (de
- * novo, depois de aplicado o plano fica vazio). Grupo já sorteado (não reaberto): a participação
- * fica como "Participante removido", `removidoNaRodada` = rodada atual (dispara o banner do
- * organizador), sem usuário e sem respostas. Grupo sem sorteio ou reaberto: a participação é
- * apagada. Grupos organizados: apagados, com a capa. A saída é o resumo (só contagens).
+ * Máximo de operações de negócio por fatia de `limparDados` (o motor recusa um commit com mais de
+ * 500). Objeto mutável só para os testes baixarem o tamanho (`fatia.ops`).
  */
-async function limparDados(s: S, usuarioId: string) {
+export const fatia = { ops: 450 };
+
+/** Saída de uma fatia: o resumo do plano completo (lido na 1ª fatia) e se ainda sobrou trabalho. */
+type Fatia = { resumo: Resumo; mais: boolean };
+
+/** As operações de banco de uma operação do plano, na ordem em que podem ser cortadas. */
+function chunksDe(s: S, usuarioId: string, o: ReturnType<typeof planoApagarConta>[number]): unknown[] {
+  switch (o.tipo) {
+    case "anonimizar":
+      // As respostas antes da participação: se a fatia cortar no meio, a participação continua
+      // ligada ao usuário e a próxima fatia (que replaneja) apaga as respostas que faltaram.
+      return [
+        ...o.respostas.map((r) => s.db.tx.respostas[r]!.delete()),
+        s.db.tx.participantes[o.participanteId]!
+          .update({ removido: true, removidoNaRodada: o.rodada, apelido: APELIDO_REMOVIDO })
+          .unlink({ usuario: usuarioId }),
+      ];
+    case "apagar-participacao":
+      return [s.db.tx.participantes[o.participanteId]!.delete()];
+    case "apagar-grupo":
+      // delete por lookup de path inexistente é no-op (grupo sem capa). A capa antes do grupo: se
+      // a fatia cortar entre os dois, a próxima apaga o grupo (e repete o no-op da capa).
+      return [s.db.tx.$files[lookup("path", caminhoCapa(o.grupoId))]!.delete(), s.db.tx.grupos[o.grupoId]!.delete()];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Uma fatia de `limparDados` (passo `limpar:<n>`): replaneja a partir do estado ATUAL e grava até
+ * `fatia.ops` operações num `s.commit`. Grupo já sorteado (não reaberto): a participação fica como
+ * "Participante removido", `removidoNaRodada` = rodada atual (dispara o banner do organizador), sem
+ * usuário e sem respostas. Grupo sem sorteio ou reaberto: a participação é apagada. Grupos
+ * organizados: apagados, com a capa. Cada fatia aplicada some do plano seguinte, então o laço
+ * termina; numa reexecução, as fatias já gravadas devolvem a saída registrada (mesma sequência de
+ * nomes). A saída tem só contagens.
+ */
+async function limparFatia(s: S, usuarioId: string): Promise<Fatia> {
   const ops = planoApagarConta(await dadosDaConta(s, usuarioId));
-  const chunks = ops.flatMap((o): unknown[] => {
-    switch (o.tipo) {
-      case "anonimizar":
-        return [
-          s.db.tx.participantes[o.participanteId]!
-            .update({ removido: true, removidoNaRodada: o.rodada, apelido: APELIDO_REMOVIDO })
-            .unlink({ usuario: usuarioId }),
-          ...o.respostas.map((r) => s.db.tx.respostas[r]!.delete()),
-        ];
-      case "apagar-participacao":
-        return [s.db.tx.participantes[o.participanteId]!.delete()];
-      case "apagar-grupo":
-        // delete por lookup de path inexistente é no-op (grupo sem capa).
-        return [s.db.tx.$files[lookup("path", caminhoCapa(o.grupoId))]!.delete(), s.db.tx.grupos[o.grupoId]!.delete()];
-      default:
-        return [];
-    }
-  });
-  return s.commit(chunks, resumoPlano(ops));
+  const chunks = ops.flatMap((o) => chunksDe(s, usuarioId, o));
+  return s.commit(chunks.slice(0, fatia.ops), { resumo: resumoPlano(ops), mais: chunks.length > fatia.ops });
 }
 
 /** Passo `apagarUsuario`: idempotente (usuário que já não existe é ignorado pelo Instant). */
@@ -81,10 +98,19 @@ async function apagarUsuario(s: S, usuarioId: string | null, resumo: Resumo) {
 /** O handler da `exclusao-conta`. Sem `queue`: pedidos de pessoas diferentes não competem. */
 export const exclusaoConta = handler(schema.commands["exclusao-conta"], {
   retry: "longo",
-  steps: { limparDados, apagarUsuario },
+  steps: { apagarUsuario },
   async run(ctx, { usuario }) {
-    // Sem `usuario`: o `$users` já sumiu (o link vai junto), nada a limpar.
-    const resumo = usuario ? await ctx.steps.limparDados(usuario) : SEM_RESUMO;
+    // Sem `usuario`: o `$users` já sumiu (o link vai junto), nada a limpar. Com ele, `limparDados`
+    // em fatias `limpar:1`, `limpar:2`… até o plano caber numa só; o resumo é o da 1ª (o plano
+    // inteiro, antes de qualquer fatia).
+    let resumo = SEM_RESUMO;
+    if (usuario) {
+      for (let n = 1; ; n++) {
+        const f = await ctx.step(`limpar:${n}`, limparFatia, usuario);
+        if (n === 1) resumo = f.resumo;
+        if (!f.mais) break;
+      }
+    }
     return ctx.steps.apagarUsuario(usuario ?? null, resumo);
   },
 });

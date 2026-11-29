@@ -4,7 +4,9 @@
 // Sai com 0 se tudo passar. Imprime só contagens e status, nunca dados pessoais.
 // Tudo o que cria leva o prefixo `e2e-<timestamp>` e é apagado no fim, passe ou falhe.
 // Fluxo: 4 pessoas entram e sorteiam; o organizador reabre o grupo, um retardatário entra pelo
-// código e a rodada 2 é sorteada com os 5.
+// código e a rodada 2 é sorteada com os 5. Depois, uma conta descartável (também `e2e-`) organiza
+// um grupo, entra num grupo aberto, responde o perfil e pede "apagar minha conta" (exclusao-conta):
+// o worker apaga a conta e os dados dela.
 import { id, init } from "@instantdb/admin";
 import schema from "@amigo/instant";
 import { init as initCore } from "instant-commands/core";
@@ -169,27 +171,32 @@ async function conferirPares(usuarios: Usuario[], participantes: string[], rodad
   confere(receptores.size === usuarios.length, "receptores distintos");
 }
 
-async function limpar(): Promise<void> {
+async function limpar(grupos: string[], pedidos: string[]): Promise<void> {
   const { $users } = await admin.query({
     $users: { $: { where: { email: { $like: `${PREFIXO}-%` } } }, gruposOrganizados: {} },
   });
-  const grupoIds = $users.flatMap((u) => u.gruposOrganizados.map((g) => g.id));
+  // Os grupos da conta apagada já não têm organizador ligado: entram pelos ids anotados.
+  const grupoIds = [...new Set([...grupos, ...$users.flatMap((u) => u.gruposOrganizados.map((g) => g.id))])];
   if (grupoIds.length) await admin.transact(grupoIds.map((g) => admin.tx.grupos[g]!.delete()));
+  // O pedido de exclusão sobrevive ao usuário (sem cascata).
+  if (pedidos.length) await admin.transact(pedidos.map((p) => admin.tx.pedidosExclusao[p]!.delete()));
   for (const u of $users) await admin.auth.deleteUser({ id: u.id });
-  passo(`limpeza: ${grupoIds.length} grupo(s), ${$users.length} usuário(s) apagados`);
+  passo(`limpeza: ${grupoIds.length} grupo(s), ${pedidos.length} pedido(s), ${$users.length} usuário(s) apagados`);
 }
 
 /** Confere que não sobrou nada do prefixo nem dos ids criados. */
 async function conferirLimpeza(
-  grupoId: string | undefined,
+  grupoIds: string[],
   sorteios: string[],
   reaberturas: string[],
   participantes: string[],
+  pedidos: string[],
 ) {
   const ou = (ids: string[]) => ({ $in: ids.length ? ids : [id()] });
   const r = await admin.query({
     $users: { $: { where: { email: { $like: `${PREFIXO}-%` } } } },
-    grupos: { $: { where: { id: grupoId ?? id() } } },
+    grupos: { $: { where: { id: ou(grupoIds) } } },
+    pedidosExclusao: { $: { where: { id: ou(pedidos) } } },
     sorteios: { $: { where: { id: ou(sorteios) } } },
     reaberturas: { $: { where: { id: ou(reaberturas) } } },
     participantes: { $: { where: { id: ou(participantes) } } },
@@ -202,13 +209,107 @@ async function conferirLimpeza(
     reaberturas: r.reaberturas.length,
     participantes: r.participantes.length,
     pares: r.pares.length,
+    pedidos: r.pedidosExclusao.length,
   };
   passo(`sobras: ${JSON.stringify(sobras)}`);
   confere(Object.values(sobras).every((n) => n === 0), "nada sobrou depois da limpeza");
 }
 
+/** Cria um grupo aberto do `dono` com os campos iniciais do tema "livro"; devolve id e código. */
+async function criarGrupo(dono: Usuario, titulo: string): Promise<{ grupoId: string; codigo: string; campos: string[] }> {
+  const grupoId = id();
+  const codigo = gerarCodigo();
+  const campos = camposIniciais("livro").slice(0, 2).map((c) => ({ c, id: id() }));
+  await dono.db.transact([
+    dono.db.tx.grupos[grupoId]!.create({
+      titulo,
+      tema: "livro",
+      codigo,
+      status: "aberto",
+      rodadaAtual: 0,
+      criadoEm: Date.now(),
+    }).link({ organizador: dono.id }),
+    ...campos.map(({ c, id: campoId }) =>
+      dono.db.tx.campos[campoId]!.create({
+        rotulo: c.rotulo,
+        tipo: c.tipo,
+        obrigatorio: c.obrigatorio,
+        ordem: c.ordem,
+        ...(c.opcoes ? { opcoes: c.opcoes } : {}),
+      }).link({ grupo: grupoId }),
+    ),
+  ]);
+  return { grupoId, codigo, campos: campos.map((c) => c.id) };
+}
+
+/**
+ * Conta descartável `e2e-`: organiza um grupo (e participa dele), entra num grupo aberto de outra
+ * pessoa e responde um campo; pede a exclusão da conta pelo store (como o botão em /conta) e confere
+ * que o worker apagou a conta, o grupo dela e a participação/resposta no outro grupo. Só contagens.
+ */
+async function pernaExclusaoConta(org: Usuario, grupos: string[], pedidos: string[]): Promise<void> {
+  const x = await criarUsuario(9);
+  const proprio = await criarGrupo(x, `${PREFIXO} grupo da conta`);
+  grupos.push(proprio.grupoId);
+  const pProprio = await entrarPorCodigo(x, proprio.codigo, "e2e-x");
+  const alheio = await criarGrupo(org, `${PREFIXO} grupo aberto`);
+  grupos.push(alheio.grupoId);
+  const pAlheio = await entrarPorCodigo(x, alheio.codigo, "e2e-x");
+  const respostaId = id();
+  await x.db.transact(
+    x.db.tx.respostas[respostaId]!
+      .create({ valor: "e2e", chave: `${pAlheio}:${alheio.campos[0]!}` })
+      .link({ participante: pAlheio, campo: alheio.campos[0]! }),
+  );
+  passo("12. conta descartável: 1 grupo próprio, 1 participação em grupo aberto, 1 resposta");
+
+  // O envio sai pelo store, como na UI; o estado final é lido pelo admin: depois que o `$users`
+  // some, a pessoa já não enxerga o próprio pedido (a regra de `view` segue o link com o usuário).
+  const store = x.core.commandStore("exclusao-conta");
+  let pedidoId: string | null = null;
+  try {
+    await store.send({ usuario: x.id });
+    const v = store.current();
+    confere(!v.rejected, `exclusão de conta aceita (${v.rejected?.code ?? ""})`);
+    pedidoId = v.id;
+  } finally {
+    store.destroy();
+  }
+  confere(pedidoId, "pedido de exclusão recebeu id");
+  pedidos.push(pedidoId);
+  const inicio = Date.now();
+  let status = "";
+  while (Date.now() - inicio < PRAZO_MS) {
+    const { pedidosExclusao } = await admin.query({ pedidosExclusao: { $: { where: { id: pedidoId } } } });
+    const atual = String(pedidosExclusao[0]?.status ?? "");
+    if (atual !== status) passo(`   exclusao-conta: ${(status = atual) || "(ainda não visível)"}`);
+    if (atual === "done" || atual === "failed" || atual === "cancelled") break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  passo(`   em ${((Date.now() - inicio) / 1000).toFixed(1)}s`);
+  confere(status === "done", `exclusão de conta concluída em até ${PRAZO_MS / 1000}s (status: ${status})`);
+  const e = { id: pedidoId };
+  const r = await admin.query({
+    $users: { $: { where: { id: x.id } } },
+    grupos: { $: { where: { id: proprio.grupoId } } },
+    participantes: { $: { where: { id: { $in: [pProprio, pAlheio] } } } },
+    respostas: { $: { where: { id: respostaId } } },
+    pedidosExclusao: { $: { where: { id: e.id } } },
+  });
+  const restos = {
+    usuario: r.$users.length,
+    grupoProprio: r.grupos.length,
+    participacoes: r.participantes.length,
+    respostas: r.respostas.length,
+  };
+  passo(`13. exclusão done; resultado ${JSON.stringify(r.pedidosExclusao[0]?.result ?? null)}; restos ${JSON.stringify(restos)}`);
+  confere(Object.values(restos).every((n) => n === 0), "conta e dados dela apagados");
+}
+
 async function main(): Promise<void> {
   let grupoId: string | undefined;
+  const gruposCriados: string[] = [];
+  const pedidos: string[] = [];
   const sorteios: string[] = [];
   const reaberturas: string[] = [];
   const participantes: string[] = [];
@@ -294,14 +395,18 @@ async function main(): Promise<void> {
     // 10. cada um dos 5 vê exatamente 1 par, o da rodada 2
     await conferirPares(usuarios, participantes, 2);
     passo("10. cada um dos 5 vê exatamente 1 par");
+
+    // 12 e 13. conta descartável pede "apagar minha conta"
+    await pernaExclusaoConta(org!, gruposCriados, pedidos);
   } catch (e) {
     falha = e;
   }
 
   // 11. apaga tudo, passe ou falhe
   try {
-    await limpar();
-    await conferirLimpeza(grupoId, sorteios, reaberturas, participantes);
+    if (grupoId) gruposCriados.push(grupoId);
+    await limpar(gruposCriados, pedidos);
+    await conferirLimpeza(gruposCriados, sorteios, reaberturas, participantes, pedidos);
     passo("11. limpeza conferida");
   } catch (e) {
     falha ??= e;
