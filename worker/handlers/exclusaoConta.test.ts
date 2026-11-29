@@ -215,7 +215,7 @@ describe("handler exclusao-conta (fatias de limparDados)", () => {
 });
 
 describe("handler exclusao-conta (runCommand)", () => {
-  test("(Foco 4) deleteUser falha 20 vezes dentro do passo → done com retry longo; com 10 tentativas, failed", async () => {
+  test("(Foco 4) deleteUser falha 20 vezes dentro do passo → done com o retry long; com 10 tentativas, failed", async () => {
     /** `s.db` falso cujo `deleteUser` lança nas primeiras `n` chamadas. */
     const instavel = (n: number) => {
       let falhas = 0;
@@ -231,13 +231,13 @@ describe("handler exclusao-conta (runCommand)", () => {
     expect(outcome).toEqual({ kind: "done", result: VAZIO });
     const [row] = [...store.commands.values()] as (Record<string, unknown> & { status: string })[];
     expect(row!.status).toBe("done");
-    // As falhas no passo contam tentativa: passou do limite do "padrao" (10).
+    // As falhas no passo contam tentativa: passou do limite do "default" (10).
     expect(row!.attempts as number).toBeGreaterThan(10);
     // Backoff 1 s → 60 s no relógio simulado (minutos), sem espera real.
     expect(store.now() - t0).toBeGreaterThan(10 * 60_000);
     expect(Date.now() - t0).toBeLessThan(5_000);
 
-    // Mesma situação com 10 tentativas (o limite do "padrao"): esgota e termina failed.
+    // Mesma situação com 10 tentativas (o limite do "default"): esgota e termina failed.
     const curto = { ...exclusaoConta, retry: { ...exclusaoConta.retry, maximumAttempts: 10 } };
     const r = await runCommand(curto, { usuario: id() }, { db: instavel(20) });
     expect(r.outcome).toEqual({ kind: "failed", code: "UNEXPECTED" });

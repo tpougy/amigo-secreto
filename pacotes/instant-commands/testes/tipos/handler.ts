@@ -1,7 +1,7 @@
 // Type test: `handler()` types steps, `fail` codes, `ctx.steps.*` arguments and the `run` result from the
 // declaration; `init` of instant-commands/admin keeps the admin SDK types and adds the worker methods.
 import { id } from "@instantdb/admin";
-import { cron, handler, init, type Passo } from "../../src/admin";
+import { cron, handler, init, type Step } from "../../src/admin";
 import schema, { reabrir, sortear } from "../app/schema";
 import "../app/worker-register";
 
@@ -10,7 +10,7 @@ const yes = <_T extends true>() => {};
 
 type Carga = { grupoId: string; rodada: number; participantes: string[] };
 
-async function carregar(s: Passo<typeof sortear>, grupo: string, rodada: number): Promise<Carga> {
+async function carregar(s: Step<typeof sortear>, grupo: string, rodada: number): Promise<Carga> {
   // s.db is the admin db typed with the registered schema.
   const { grupos } = await s.db.query({ grupos: { $: { where: { id: grupo } }, participantes: {} } });
   const g = grupos[0];
@@ -23,7 +23,7 @@ async function carregar(s: Passo<typeof sortear>, grupo: string, rodada: number)
   return { grupoId: g.id, rodada, participantes: g.participantes.map((p) => p.id) };
 }
 
-function gravar(s: Passo<"sortear">, carga: Carga) {
+function gravar(s: Step<"sortear">, carga: Carga) {
   // @ts-expect-error `done` takes the declared result
   s.done([], { pares: "x" });
   return s.done([s.db.tx.grupos[carga.grupoId]!.update({ status: "sorteado" }, { upsert: false })], {
@@ -31,12 +31,12 @@ function gravar(s: Passo<"sortear">, carga: Carga) {
   });
 }
 
-function marcar(s: Passo<typeof sortear>, n: number) {
+function marcar(s: Step<typeof sortear>, n: number) {
   return s.commit([s.db.tx.notas[id()]!.create({ chave: "k", valor: n, criadaEm: 1 })], { marcados: n });
 }
 
 const def = handler(sortear, {
-  retry: "longo",
+  retry: "long",
   queue: { by: "grupo" },
   steps: { carregar, gravar, marcar },
   async run(ctx, args) {
@@ -93,7 +93,7 @@ handler(sortear, {
 });
 handler(sortear, {
   // @ts-expect-error a step written for another command
-  steps: { s: (s: Passo<typeof reabrir>) => s.fail("GRUPO_INEXISTENTE" as never) },
+  steps: { s: (s: Step<typeof reabrir>) => s.fail("GRUPO_INEXISTENTE" as never) },
   async run() {},
 });
 

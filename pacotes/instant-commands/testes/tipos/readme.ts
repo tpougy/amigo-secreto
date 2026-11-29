@@ -5,7 +5,7 @@
 
 // ---- instant.schema.ts -----------------------------------------------------------------------
 import { i } from "@instantdb/core";
-import { command, schema as defineSchema, semCommandAberto } from "../../src/schema";
+import { command, schema as defineSchema, noOpenCommand } from "../../src/schema";
 
 const isOrganizer = "auth.id != null && auth.id in data.ref('group.organizer.id')";
 const isMember = "auth.id != null && auth.id in data.ref('group.participants.user.id')";
@@ -77,7 +77,7 @@ import { perms } from "../../src/perms";
 const appRules = {
   groups: { allow: { view: "true", create: "auth.id != null", update: "auth.id in data.ref('organizer.id')", delete: "false" } },
   participants: {
-    bind: { noOpenDraw: semCommandAberto(draw, "group") },
+    bind: { noOpenDraw: noOpenCommand(draw, "group") },
     allow: {
       view: "true",
       create: "auth.id != null && noOpenDraw",
@@ -93,9 +93,9 @@ export const rules: InstantRules<AppSchema> = perms(schema, appRules);
 
 // ---- worker/draw.ts --------------------------------------------------------------------------
 import { id } from "@instantdb/admin";
-import { cron, handler, init as initWorker, type CronStepCtx, type Passo } from "../../src/admin";
+import { cron, handler, init as initWorker, type CronStepCtx, type Step } from "../../src/admin";
 
-// Once, in the worker: types `Passo<...>`, `s.db` and `Passo<"draw">` with the app schema.
+// Once, in the worker: types `Step<...>`, `s.db` and `Step<"draw">` with the app schema.
 declare module "../../src/admin" {
   interface Register {
     schema: AppSchema;
@@ -105,7 +105,7 @@ declare module "../../src/admin" {
 type Load = { groupId: string; participants: string[] };
 
 /** A read-only step: memoized by name (at least once). Its output holds only ids. */
-async function load(s: Passo<"draw">, group: string): Promise<Load> {
+async function load(s: Step<"draw">, group: string): Promise<Load> {
   const { groups } = await s.db.query({ groups: { $: { where: { id: group } }, participants: {} } });
   const g = groups[0];
   if (!g) return s.fail("GROUP_GONE");
@@ -114,7 +114,7 @@ async function load(s: Passo<"draw">, group: string): Promise<Load> {
 }
 
 /** The writing step: `s.done` applies the chunks and ends the command `done`, exactly once. */
-function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
+function savePairs(s: Step<typeof schema.commands.draw>, l: Load) {
   const n = l.participants.length;
   const pairs = l.participants.map((giver, k) => ({ giver, receiver: l.participants[(k + 1) % n]! }));
   return s.done(
@@ -128,7 +128,7 @@ function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
 }
 
 export const drawHandler = handler(schema.commands.draw, {
-  retry: "padrao", // or "longo", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
+  retry: "default", // or "long", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
   queue: { by: "group" }, // commands with the same group run one at a time
   steps: { load, savePairs }, // the key is the step name
   async run(ctx, { group }) {

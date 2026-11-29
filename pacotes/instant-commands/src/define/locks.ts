@@ -1,5 +1,5 @@
 // Locks: while a command is open (`pending` or `running`), the app's rules refuse changes to what
-// the command uses. `semCommandAberto` is the CEL those rules include.
+// the command uses. `noOpenCommand` is the CEL those rules include.
 import { CommandDefinitionError } from "../errors";
 import { LinkArg, type CommandDecl, type CommandSpecV2 } from "./types";
 
@@ -16,7 +16,7 @@ export function validateLocks(spec: CommandSpecV2): string[] {
  * CEL "no open command of `decl` under `path`": `path` leads (from the rule's `data`) to the target
  * entity of the command's `locks` link (or of its only link), whose reverse label lists the commands.
  */
-export function semCommandAberto(decl: CommandDecl<any>, path: string): string {
+export function noOpenCommand(decl: CommandDecl<any>, path: string): string {
   const spec = decl.spec as CommandSpecV2;
   let link: LinkArg | undefined;
   if (spec.locks !== undefined) link = spec.args[spec.locks] as LinkArg;
@@ -26,7 +26,7 @@ export function semCommandAberto(decl: CommandDecl<any>, path: string): string {
   }
   if (!link) {
     throw new CommandDefinitionError(decl.name, [
-      "semCommandAberto: the command has several links (or none); declare `locks` to choose one",
+      "noOpenCommand: the command has several links (or none); declare `locks` to choose one",
     ]);
   }
   const ref = `data.ref('${path}.${link.reverse}.status')`;

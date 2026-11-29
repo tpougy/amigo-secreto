@@ -31,11 +31,11 @@ adds a durable engine of its own that stores everything in Instant (no extra dat
 
 | Import | What it has | Browser-safe |
 |---|---|---|
-| `instant-commands/schema` | `schema`, `command`, `semCommandAberto`, `uniqueValue` | yes |
-| `instant-commands/perms` | `perms`, `semCommandAberto` | yes |
+| `instant-commands/schema` | `schema`, `command`, `noOpenCommand`, `uniqueValue` | yes |
+| `instant-commands/perms` | `perms`, `noOpenCommand` | yes |
 | `instant-commands/svelte` | `init` (the `@instantdb/svelte` client plus `useCommand`) | yes |
 | `instant-commands/core` | `init` (the `@instantdb/core` client plus `commandStore`) | yes |
-| `instant-commands/admin` | `init` (the `@instantdb/admin` client plus `handle`, `cron`, `startWorker`, `stopWorker`), `handler`, `cron`, `commit`, `done`, types (`Passo`, `Register`, ...) | no |
+| `instant-commands/admin` | `init` (the `@instantdb/admin` client plus `handle`, `cron`, `startWorker`, `stopWorker`), `handler`, `cron`, `commit`, `done`, types (`Step`, `Register`, ...) | no |
 | `instant-commands/testing` | `runCommand`, `testCommand`, `MemoryStore` | no |
 
 ### Complete example
@@ -46,7 +46,7 @@ The example is compiled by `testes/tipos/readme.ts`; keep both in sync.
 
 ```ts
 import { i } from "@instantdb/core";
-import { command, schema as defineSchema, semCommandAberto } from "instant-commands/schema";
+import { command, schema as defineSchema, noOpenCommand } from "instant-commands/schema";
 
 const isOrganizer = "auth.id != null && auth.id in data.ref('group.organizer.id')";
 const isMember = "auth.id != null && auth.id in data.ref('group.participants.user.id')";
@@ -123,7 +123,7 @@ Declarations are validated when the module loads (`CommandDefinitionError` lists
 | `entity` | The command entity (one row per request). The command's name is its key in `commands` (or `name`). |
 | `args` | `i.*` attributes and `command.link(target, { reverse, onDelete?, name? })`. Link args are passed as ids. |
 | `unique` | `{ args, attr? }`: one open-or-done command per combination of these args (links and integers only). `attr` defaults to `uniqueKey`. A `failed`/`cancelled` command releases it. |
-| `locks` | A link arg. While a command is open (`pending`/`running`), rules built with `semCommandAberto(decl, path)` refuse changes. Requires `deadline`. |
+| `locks` | A link arg. While a command is open (`pending`/`running`), rules built with `noOpenCommand(decl, path)` refuse changes. Requires `deadline`. |
 | `bind`, `allow` | Instant rule pieces. `allow.create`/`view` are required; `delete` is needed when a link cascades; `allow.link` per link arg. `update`/`unlink` are always `false`. |
 | `rateLimit` | Instant's rate limit shape, per user. |
 | `result` | `i.json<T>()` (type only) or a Standard Schema, validated in the worker before `done` is written (synchronous schemas only): an invalid result ends `failed`/`UNEXPECTED` without retry (log `ic.invalid_result`, issue count only), and the schema's output (after transforms) is what gets stored. |
@@ -139,13 +139,13 @@ Declarations are validated when the module loads (`CommandDefinitionError` lists
 ```ts
 import type { InstantRules } from "@instantdb/core";
 import { perms } from "instant-commands/perms";
-import { semCommandAberto } from "instant-commands/schema";
+import { noOpenCommand } from "instant-commands/schema";
 import schema, { draw, type AppSchema } from "./instant.schema";
 
 const appRules = {
   groups: { allow: { view: "true", create: "auth.id != null", update: "auth.id in data.ref('organizer.id')", delete: "false" } },
   participants: {
-    bind: { noOpenDraw: semCommandAberto(draw, "group") },
+    bind: { noOpenDraw: noOpenCommand(draw, "group") },
     allow: {
       view: "true",
       create: "auth.id != null && noOpenDraw",
@@ -169,10 +169,10 @@ limit. Clients can never `update` a command; the engine entities are closed to c
 
 ```ts
 import { id } from "@instantdb/admin";
-import { handler, type Passo } from "instant-commands/admin";
+import { handler, type Step } from "instant-commands/admin";
 import schema, { type AppSchema } from "../instant.schema";
 
-// Once, in the worker: types `Passo<...>`, `s.db` and `Passo<"draw">` with the app schema.
+// Once, in the worker: types `Step<...>`, `s.db` and `Step<"draw">` with the app schema.
 declare module "instant-commands/admin" {
   interface Register {
     schema: AppSchema;
@@ -182,7 +182,7 @@ declare module "instant-commands/admin" {
 type Load = { groupId: string; participants: string[] };
 
 /** A read-only step: memoized by name (at least once). Its output holds only ids. */
-async function load(s: Passo<"draw">, group: string): Promise<Load> {
+async function load(s: Step<"draw">, group: string): Promise<Load> {
   const { groups } = await s.db.query({ groups: { $: { where: { id: group } }, participants: {} } });
   const g = groups[0];
   if (!g) return s.fail("GROUP_GONE");
@@ -191,7 +191,7 @@ async function load(s: Passo<"draw">, group: string): Promise<Load> {
 }
 
 /** The writing step: `s.done` applies the chunks and ends the command `done`, exactly once. */
-function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
+function savePairs(s: Step<typeof schema.commands.draw>, l: Load) {
   const n = l.participants.length;
   const pairs = l.participants.map((giver, k) => ({ giver, receiver: l.participants[(k + 1) % n]! }));
   return s.done(
@@ -205,7 +205,7 @@ function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
 }
 
 export const drawHandler = handler(schema.commands.draw, {
-  retry: "padrao", // or "longo", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
+  retry: "default", // or "long", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
   queue: { by: "group" }, // commands with the same group run one at a time
   steps: { load, savePairs }, // the key is the step name
   async run(ctx, { group }) {
@@ -222,12 +222,12 @@ export const drawHandler = handler(schema.commands.draw, {
 |---|---|
 | `steps` | Named step functions `(s, ...args)`. `ctx.steps.<name>(...args)` runs one as a durable step; the key is the name, stable across renames and minification. Names starting with `$` are reserved. |
 | `run(ctx, args)` | Orchestrates the steps. Returns the result, or a step's `s.done(...)`. |
-| `retry` | `"padrao"` (10 attempts, 1 s → 100 s), `"longo"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. Validated by `handler()`/`cron()`: an unknown preset or key, an unparsable interval (`"100ms"`, `"1s"`, `"5m"`, `"2h"`, `"7d"`), a coefficient ≤ 0 or a negative/non-integer `maximumAttempts` throws `CommandDefinitionError`. |
+| `retry` | `"default"` (10 attempts, 1 s → 100 s), `"long"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. Validated by `handler()`/`cron()`: an unknown preset or key, an unparsable interval (`"100ms"`, `"1s"`, `"5m"`, `"2h"`, `"7d"`), a coefficient ≤ 0 or a negative/non-integer `maximumAttempts` throws `CommandDefinitionError`. |
 | `queue` | `{ by: arg }`: commands with the same value of that arg (any command type) run one at a time, in memory. |
 | `onFailure(f)` | Chunks applied in the failure transaction (`f.command`, `f.code`, `f.db`). |
 | `afterFailure(f)` | Best-effort effects after the failure is written. |
 
-The step context (`Passo<typeof schema.commands.x>` or `Passo<"x">`) has `db` (the admin db),
+The step context (`Step<typeof schema.commands.x>` or `Step<"x">`) has `db` (the admin db),
 `command` (the row, with typed `args`), and:
 
 - `s.done(chunks, result)`: one transaction with the chunks, the step guard and the terminal; ends `done`.

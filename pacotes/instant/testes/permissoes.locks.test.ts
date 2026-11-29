@@ -1,7 +1,7 @@
 // Suíte das travas (`locks: "grupo"` de `sorteio` e `reabertura`): enquanto um desses commands
 // está aberto (`pending`/`running`), o cliente não muda o que ele usa no grupo (participantes,
 // restrições, status do grupo). Roda contra o app de TESTE (amigo-secreto-teste). Ver
-// pacotes/instant/perms.ts (`semCommandAberto`).
+// pacotes/instant/perms.ts (`noOpenCommand`).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
 import {

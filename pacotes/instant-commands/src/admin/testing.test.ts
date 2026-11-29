@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { i } from "@instantdb/core";
 import { command } from "../define/command";
 import { MemoryStore } from "../engine/memory-store";
-import { handler, type Passo } from "./handler";
+import { handler, type Step } from "./handler";
 import { runCommand } from "./testing";
 
 const pedir = command({
@@ -16,12 +16,12 @@ const pedir = command({
 
 const CHUNK = { chunk: "gravar" };
 
-function carregar(s: Passo<typeof pedir>, n: number) {
+function carregar(s: Step<typeof pedir>, n: number) {
   if (n < 0) return s.fail("NEGATIVO");
   return { n };
 }
 
-function gravar(s: Passo<typeof pedir>, c: { n: number }) {
+function gravar(s: Step<typeof pedir>, c: { n: number }) {
   return s.done([CHUNK], { dobro: c.n * 2 });
 }
 
@@ -71,7 +71,7 @@ describe("runCommand", () => {
     const store = new MemoryStore();
     const seen: unknown[] = [];
     const comDb = handler(pedir, {
-      steps: { ler: (s: Passo<typeof pedir>) => (seen.push(s.db), 1) },
+      steps: { ler: (s: Step<typeof pedir>) => (seen.push(s.db), 1) },
       async run(ctx) {
         await ctx.steps.ler();
         return { dobro: 0 };

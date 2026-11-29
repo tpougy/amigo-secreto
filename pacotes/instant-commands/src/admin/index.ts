@@ -1,7 +1,7 @@
 // instant-commands/admin: the worker side (admin db with handle/cron/startWorker, `handler()`, `cron()`).
 
 /**
- * Register the app schema once (in the worker) to type `Passo<...>`, `s.db` and `Passo<"name">`:
+ * Register the app schema once (in the worker) to type `Step<...>`, `s.db` and `Step<"name">`:
  *
  * ```ts
  * declare module "instant-commands/admin" {
@@ -23,7 +23,7 @@ export type {
   CronStepFn,
   FailureInfoFor,
   Finished,
-  Passo,
+  Step,
   RegisteredSchema,
   RunCtxFor,
   StepCtxFor,
