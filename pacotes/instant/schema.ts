@@ -63,6 +63,9 @@ export const sorteio = command({
     PARTICIPANTES_MUDARAM: "Os participantes mudaram durante o sorteio. Tente de novo.",
     GRUPO_ENCERRADO: "O grupo foi encerrado.",
     GRUPO_INEXISTENTE: "O grupo não existe mais",
+    // Os dois `ErroSorteio` de @amigo/dominio (`sortear`), com as mesmas mensagens.
+    POUCOS_PARTICIPANTES: "São necessários pelo menos 3 participantes",
+    RESTRICOES_IMPOSSIVEIS: "As restrições tornam o sorteio impossível",
   },
   rejected: {
     duplicate: "Já existe um pedido de sorteio para esta rodada.",

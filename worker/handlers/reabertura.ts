@@ -1,117 +1,76 @@
-// Handler `reabertura`: da reabertura pedida pelo organizador ao grupo aberto de novo.
-// O organizador não enxerga os pares (regra), então não consegue apagá-los: ele cria uma
-// `reaberturas` com `sendCommand` e o worker, como admin, desfaz o sorteio.
-// A biblioteca só chama o handler com o pedido aberto e grava `running`/`failed`; os passos
-// guardam no ow.db só ids e contagens. `reaberturas.error` é visível aos membros do grupo:
-// só as mensagens fixas abaixo (ou o `defaultErrorMessage`).
-import * as ic from "instant-commands/worker";
-import { reabertura } from "@amigo/instant/commands";
-import { defineHandler, type Ctx } from "../commands";
-import { log } from "../nucleo/log";
-import { RETRY_PASSO_PADRAO, type AdminDb } from "./comum";
+// Handler `reabertura` (instant-commands v2): da reabertura pedida pelo organizador ao grupo
+// aberto de novo. O organizador não enxerga os pares (regra), então não consegue apagá-los: ele
+// cria uma `reaberturas` e o worker, como admin, desfaz o sorteio. Saídas de passo: só ids.
+// `reaberturas.error` é visível aos membros: só as mensagens do `errors` da declaração.
+import { handler, type Passo } from "instant-commands/admin";
+import schema from "@amigo/instant";
+import "../commands-register";
 
-export const MSG_GRUPO_NAO_EXISTE = "O grupo não existe mais";
-export const MSG_GRUPO_NAO_SORTEADO = "O grupo não está sorteado";
-export const MSG_SORTEIO_EM_ANDAMENTO = "Há um sorteio em andamento";
-export const MSG_PADRAO_REABERTURA = "Não foi possível reabrir o grupo. Tente de novo.";
-
-type Comando = Ctx<typeof reabertura>["command"];
+type S = Passo<"reabertura">;
 
 const aberto = (status: string | null | undefined) => status === "pending" || status === "running";
 
-const FALHAS = {
-  inexistente: { erro: MSG_GRUPO_NAO_EXISTE, codigo: "grupo-inexistente" },
-  naoSorteado: { erro: MSG_GRUPO_NAO_SORTEADO, codigo: "grupo-nao-sorteado" },
-  emAndamento: { erro: MSG_SORTEIO_EM_ANDAMENTO, codigo: "sorteio-em-andamento" },
-} as const;
+/** Mensagem gravada nas irmãs que esta reabertura encerra (a da declaração). */
+const MSG_NAO_SORTEADO = schema.commands.reabertura.spec.errors!.GRUPO_NAO_SORTEADO!;
 
-function motivoErro(g: { status: string; sorteios: { status: string }[] } | undefined) {
-  if (!g) return FALHAS.inexistente;
-  if (g.status !== "sorteado") return FALHAS.naoSorteado;
-  if (g.sorteios.some((s) => aberto(s.status))) return FALHAS.emAndamento;
-  return null;
+/** Grupo existe, está `sorteado` e não tem sorteio aberto; senão, `s.fail` com o código. */
+function conferir(s: S, g: { status: string; sorteios: { status: string }[] } | undefined): void {
+  if (!g) s.fail("GRUPO_INEXISTENTE");
+  else if (g.status !== "sorteado") s.fail("GRUPO_NAO_SORTEADO");
+  else if (g.sorteios.some((x) => aberto(x.status))) s.fail("SORTEIO_EM_ANDAMENTO");
 }
 
-/** Registra a falha de negócio no log e termina o pedido `failed` com a mensagem fixa. */
-function falhar(reaberturaId: string, grupoId: string, f: (typeof FALHAS)[keyof typeof FALHAS]): never {
-  log("reabertura.erro", { reaberturaId, grupoId, codigo: f.codigo });
-  ic.fail(f.erro);
+/** Passo `carregar`: confere o grupo e devolve o id dele. */
+async function carregar(s: S, grupo: string): Promise<{ grupoId: string }> {
+  const { grupos } = await s.db.query({ grupos: { $: { where: { id: grupo } }, sorteios: {} } });
+  const g = grupos[0];
+  conferir(s, g);
+  return { grupoId: g!.id };
 }
 
 /**
- * Passo `carregar`: o grupo existe, está `sorteado` e não tem sorteio aberto. Reabertura que
- * sumiu (apagada em cascata com o grupo) → `{ ignorado }`: a biblioteca não escreve em pedido
- * apagado. Falha de negócio → `ic.fail`.
+ * Passo `reabrir`. Relê o grupo (os pares e a `rodadaAtual` vêm daqui) e, num `s.done` só:
+ * apaga todos os pares do grupo, grava `aberto` e `rodadaBase = rodadaAtual` (`upsert: false`:
+ * grupo apagado no meio derruba a transação) e marca as outras reaberturas abertas do grupo
+ * (duplo clique) `failed` com "não está sorteado". Se uma delas ficasse aberta (retry longo) até
+ * depois de um sorteio novo, encontraria o grupo `sorteado` e apagaria os pares novos. As irmãs
+ * são outros commands (`ctx.schedule.cancel` não as alcança): o status terminal é gravado direto,
+ * e o motor não executa um command que já encontra terminal.
  */
-export async function carregar(db: AdminDb, reaberturaId: string): Promise<{ ignorado: true } | { grupoId: string }> {
-  const { reaberturas } = await db.query({
-    reaberturas: { $: { where: { id: reaberturaId } }, grupo: { sorteios: {} } },
+async function reabrir(s: S, grupoId: string) {
+  const { grupos } = await s.db.query({
+    grupos: { $: { where: { id: grupoId } }, sorteios: { pares: {} }, reaberturas: {} },
   });
-  const r = reaberturas[0];
-  if (!r) return { ignorado: true };
-  const g = r.grupo;
-  const falha = motivoErro(g);
-  if (falha || !g) falhar(reaberturaId, g?.id ?? "", falha ?? FALHAS.inexistente);
-  return { grupoId: g.id };
-}
-
-/**
- * Passo `reabrir`. Relê o estado no mesmo passo e escreve numa transação só:
- * - reabertura inexistente (apagada pelo organizador, ou em cascata com o grupo) ou já
- *   terminada (uma irmã a marcou `failed`) → `{ ignorado }`, sem escrita nenhuma (um `update`
- *   em id apagado recriaria a reabertura como fantasma);
- * - grupo inexistente, não `sorteado` ou com sorteio aberto → `ic.fail` (grupo e pares intocados);
- * - senão: apaga todos os pares do grupo, grava `aberto` e `rodadaBase = rodadaAtual`,
- *   `command.complete({ pares })` e marca as outras reaberturas abertas do grupo `failed`
- *   ("não está sorteado").
- * Reexecutar é seguro: depois de aplicado, a reabertura já não está aberta.
- */
-export async function reabrir(db: AdminDb, command: Comando): Promise<{ ignorado: true } | { pares: number }> {
-  const reaberturaId = command.id;
-  const { reaberturas } = await db.query({
-    reaberturas: { $: { where: { id: reaberturaId } }, grupo: { sorteios: { pares: {} }, reaberturas: {} } },
-  });
-  const r = reaberturas[0];
-  if (!r || !aberto(r.status)) return { ignorado: true };
-  const g = r.grupo;
-
-  const falha = motivoErro(g);
-  if (falha || !g) falhar(reaberturaId, g?.id ?? "", falha ?? FALHAS.inexistente);
-
-  // Uma leitura só: os pares do grupo são os pares de todos os sorteios dele.
-  const pares = g.sorteios.flatMap((s) => s.pares);
-  // As outras reaberturas abertas do grupo (duplo clique) terminam aqui, na mesma transação:
-  // se uma delas ficasse aberta (retry longo) até depois de um sorteio novo, encontraria o
-  // grupo `sorteado` e apagaria os pares novos. Assim, quando o run dela chega, é pulado.
-  const irmas = g.reaberturas.filter((x) => x.id !== reaberturaId && aberto(x.status));
-  await db.transact([
-    ...pares.map((p) => db.tx.pares[p.id]!.delete()),
-    db.tx.grupos[g.id]!.update({ status: "aberto", rodadaBase: g.rodadaAtual }),
-    command.complete({ pares: pares.length }),
-    ...irmas.map((x) => ic.failCommand(reabertura, x.id, MSG_GRUPO_NAO_SORTEADO)),
-  ]);
-  for (const x of irmas) log("reabertura.erro", { reaberturaId: x.id, grupoId: g.id, codigo: "grupo-nao-sorteado" });
-  log("reabertura.concluida", { reaberturaId, grupoId: g.id, pares: pares.length });
-  return { pares: pares.length };
-}
-
-/**
- * O handler da `reabertura` (versão "1"). `retryPolicy` só é sobrescrita pelos testes, para
- * forçar uma falha rápida.
- */
-export function criarReaberturaHandler(opcoes: { retryPolicy?: ic.RetryPolicy } = {}) {
-  return defineHandler(
-    reabertura,
-    async ({ db, command, step }) => {
-      const carga = await step.run("carregar", carregar, db, command.id);
-      if ("ignorado" in carga) return;
-      // `{ ignorado }` aqui: o pedido sumiu ou já terminou; a biblioteca não o sobrescreve.
-      await step.run("reabrir", reabrir, db, command);
-    },
-    {
-      version: "1",
-      retryPolicy: opcoes.retryPolicy ?? RETRY_PASSO_PADRAO,
-      defaultErrorMessage: MSG_PADRAO_REABERTURA,
-    },
+  const g = grupos[0];
+  conferir(s, g);
+  const pares = g!.sorteios.flatMap((x) => x.pares);
+  const irmas = g!.reaberturas.filter((x) => x.id !== s.command.id && aberto(x.status));
+  const agora = Date.now();
+  return s.done(
+    [
+      ...pares.map((p) => s.db.tx.pares[p.id]!.delete()),
+      s.db.tx.grupos[grupoId]!.update({ status: "aberto", rodadaBase: g!.rodadaAtual }, { upsert: false }),
+      ...irmas.map((x) =>
+        s.db.tx.reaberturas[x.id]!.update(
+          { status: "failed", errorCode: "GRUPO_NAO_SORTEADO", error: MSG_NAO_SORTEADO, finishedAt: agora },
+          { upsert: false },
+        ),
+      ),
+    ],
+    { pares: pares.length },
   );
 }
+
+/** O handler da `reabertura`. */
+export const reabertura = handler(schema.commands.reabertura, {
+  retry: "longo",
+  queue: { by: "grupo" },
+  steps: { carregar, reabrir },
+  async run(ctx, { grupo }) {
+    const { grupoId } = await ctx.steps.carregar(grupo);
+    return ctx.steps.reabrir(grupoId);
+  },
+});
+
+// Ponte até a Tarefa 4: o main.ts v1 ainda registra o handler OpenWorkflow.
+export { criarReaberturaHandler } from "./legado/reabertura";
