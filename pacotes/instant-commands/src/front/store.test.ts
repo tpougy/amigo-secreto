@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { sortear } from "../../testes/v2/app/schema";
-import { createCommandStore, extend, type CommandView } from "./store";
+import { init as initCore } from "@instantdb/core";
+import { connectionStatus, createCommandStore, extend, type CommandView } from "./store";
 
 type Sub = { q: any; cb: (r: any) => void };
 
@@ -138,7 +139,9 @@ describe("createCommandStore: send", () => {
       [wsError("`chave` is a unique attribute on `sorteios` and an entity already exists", { "record-type": "triple", label: "chave" }), "duplicate"],
       [wsError("Your request exceeded the rate limit.", { "retry-after": 71, "remaining-tokens": 0 }), "rateLimited"],
       [wsError("Permission denied: not perms-pass?", { input: ["sorteios", "object"], expected: "perms-pass?" }), "denied"],
-      [wsError("something else", undefined), "denied"],
+      [wsError("something else", undefined), "invalid"],
+      [apiError("user-changed"), "invalid"],
+      [apiError("permission-evaluation-failed"), "denied"],
       [Object.assign(new Error("Invalid value for attribute 'rodada'"), { name: "TransactionValidationError" }), "invalid"],
       [new Error("transaction timed out"), "offline"],
     ];
@@ -147,6 +150,39 @@ describe("createCommandStore: send", () => {
       await store.send({ grupo: "g1", rodada: 1 });
       expect(t.last().rejected?.code).toBe(code as any);
     }
+  });
+
+  test("a timeout is offline, but the row is watched and adopted if it lands", async () => {
+    const f = fakeCore();
+    const store = createCommandStore({ core: f.core as any, decl: sortear });
+    const t = track(store);
+    f.willTransact(() => Promise.reject(new Error("transaction timed out")));
+    await store.send({ grupo: "g1", rodada: 1 });
+    const rowId = f.core.transact.mock.calls[0]![0].__ops[0][2];
+    expect(t.last()).toMatchObject({ id: null, rejected: { code: "offline" } });
+    expect([...f.subs].map((s) => s.q)).toEqual([{ sorteios: { $: { where: { id: rowId } } } }]);
+    f.emit([]);
+    expect(t.last().rejected?.code).toBe("offline");
+    f.emit([{ id: rowId, status: "pending", createdAt: 1, attempts: 0 }]);
+    expect(t.last()).toMatchObject({ id: rowId, status: "pending", rejected: null, canSend: false });
+    // The probe became the followed subscription.
+    expect(f.subs.size).toBe(1);
+    store.destroy();
+    expect(f.subs.size).toBe(0);
+  });
+
+  test('an "enqueued" result under offline: "reject" is offline (the SDK queued it), and the row is watched', async () => {
+    const f = fakeCore();
+    f.willTransact(async () => ({ status: "enqueued" }));
+    const store = createCommandStore({ core: f.core as any, decl: sortear, latest: { grupo: "g1" } });
+    const t = track(store);
+    await store.send({ grupo: "g1", rodada: 1 });
+    const rowId = f.core.transact.mock.calls[0]![0].__ops[0][2];
+    expect(t.last().rejected?.code).toBe("offline");
+    expect(f.subs.size).toBe(2); // latest + probe
+    f.emit([{ id: rowId, status: "pending", createdAt: 1, attempts: 0 }]);
+    expect(t.last()).toMatchObject({ id: rowId, rejected: null, open: true });
+    expect(f.subs.size).toBe(1);
   });
 
   test("never throws, even when transact throws synchronously or fails without a body", async () => {
@@ -263,6 +299,39 @@ describe("createCommandStore: state", () => {
     const store = createCommandStore({ core: f.core as any, decl: sortear, latest: { grupo: undefined } });
     expect(f.subs.size).toBe(0);
     store.destroy();
+  });
+
+  test("setLatest re-targets: undefined → value → another value, resetting the view; same scope is a no-op", () => {
+    const f = fakeCore();
+    const store = createCommandStore({ core: f.core as any, decl: sortear, latest: null });
+    const t = track(store);
+    const q = (g: string) => ({ sorteios: { $: { where: { "grupo.id": g }, order: { createdAt: "desc" }, limit: 1 } } });
+    store.setLatest({ grupo: undefined });
+    expect(f.subs.size).toBe(0);
+    store.setLatest({ grupo: "a" });
+    expect([...f.subs].map((s) => s.q)).toEqual([q("a")]);
+    f.emit([{ id: "sa", status: "running", createdAt: 1, attempts: 1 }]);
+    expect(t.last()).toMatchObject({ id: "sa", running: true });
+    const subA = [...f.subs][0];
+    store.setLatest({ grupo: "a" });
+    expect([...f.subs][0]).toBe(subA);
+    store.setLatest({ grupo: "b" });
+    expect([...f.subs].map((s) => s.q)).toEqual([q("b")]);
+    expect(t.last()).toMatchObject({ id: null, status: null, canSend: true });
+    f.emit([{ id: "sb", status: "done", createdAt: 1, attempts: 1 }]);
+    expect(t.last()).toMatchObject({ id: "sb", done: true });
+    store.setLatest(undefined);
+    expect(f.subs.size).toBe(0);
+    expect(t.last().id).toBeNull();
+  });
+
+  test("a real core client exposes _reactor.status (the offline check depends on it)", () => {
+    const core = initCore({ appId: "00000000-0000-0000-0000-000000000000" });
+    try {
+      expect(connectionStatus(core)).toBeOneOf(["connecting", "opened", "authenticated", "closed", "errored"]);
+    } finally {
+      core.shutdown();
+    }
   });
 
   test("subscribe delivers the current view at once and unsubscribe stops updates", () => {
