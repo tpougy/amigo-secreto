@@ -105,20 +105,32 @@ describe("handler exclusao-conta (testCommand)", () => {
 });
 
 describe("handler exclusao-conta (runCommand)", () => {
-  test("(Foco 4) 20 falhas transitórias seguidas → done, sem failed, com o relógio simulado adiantado", async () => {
+  test("(Foco 4) deleteUser falha 20 vezes dentro do passo → done com retry longo; com 10 tentativas, failed", async () => {
+    /** `s.db` falso cujo `deleteUser` lança nas primeiras `n` chamadas. */
+    const instavel = (n: number) => {
+      let falhas = 0;
+      return dbFalso(async () => {
+        if (falhas < n) {
+          falhas++;
+          throw new Error("auth fora");
+        }
+      });
+    };
     const t0 = Date.now();
-    const { outcome, store } = await runCommand(exclusaoConta, { usuario: id() }, {
-      db: dbFalso(),
-      faults: [{ kind: "transient", times: 20 }],
-    });
+    const { outcome, store } = await runCommand(exclusaoConta, { usuario: id() }, { db: instavel(20) });
     expect(outcome).toEqual({ kind: "done", result: VAZIO });
     const [row] = [...store.commands.values()] as (Record<string, unknown> & { status: string })[];
     expect(row!.status).toBe("done");
-    expect(row!.errorCode ?? null).toBeNull();
-    // Cada falha esperou o backoff no relógio simulado, sem espera real (falhas ao iniciar não
-    // contam tentativa: o backoff fica em 1 s e o "longo" nunca se esgota por elas).
-    expect(store.now() - t0).toBeGreaterThanOrEqual(5_000);
+    // As falhas no passo contam tentativa: passou do limite do "padrao" (10).
+    expect(row!.attempts as number).toBeGreaterThan(10);
+    // Backoff 1 s → 60 s no relógio simulado (minutos), sem espera real.
+    expect(store.now() - t0).toBeGreaterThan(10 * 60_000);
     expect(Date.now() - t0).toBeLessThan(5_000);
+
+    // Mesma situação com 10 tentativas (o limite do "padrao"): esgota e termina failed.
+    const curto = { ...exclusaoConta, retry: { ...exclusaoConta.retry, maximumAttempts: 10 } };
+    const r = await runCommand(curto, { usuario: id() }, { db: instavel(20) });
+    expect(r.outcome).toEqual({ kind: "failed", code: "UNEXPECTED" });
   });
 
   test("usuário que já não existe (reexecução) → done com o resumo vazio", async () => {

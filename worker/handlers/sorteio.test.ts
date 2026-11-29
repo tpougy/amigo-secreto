@@ -160,6 +160,29 @@ describe("handler sorteio (testCommand)", () => {
     expect((await lerGrupo(g.grupoId))!.status).toBe("aberto");
   });
 
+  test("menos de 3 participantes → failed POUCOS_PARTICIPANTES, chave liberada, sem pares", async () => {
+    const g = await grupoCom(2);
+    const v = await enviar().como(g.org, { grupo: g.grupoId, rodada: 1 });
+    expect(v.status).toBe("failed");
+    expect(v.error).toEqual({ code: "POUCOS_PARTICIPANTES", message: "São necessários pelo menos 3 participantes" });
+    expect((await lerSorteio(v.id!))!.chave).toBe(`${g.grupoId}:1:erro:${v.id}`);
+    expect(await paresDoGrupo(g.grupoId)).toHaveLength(0);
+    expect((await lerGrupo(g.grupoId))!.status).toBe("aberto");
+  });
+
+  test("grupo encerrado → failed GRUPO_ENCERRADO, grupo intocado", async () => {
+    const g = await grupoCom(3);
+    await admin.transact(admin.tx.grupos[g.grupoId]!.update({ status: "encerrado" }));
+    // A regra recusa o organizador com o grupo encerrado: o pedido sai pelo admin.
+    const v = await enviar().como({ db: admin }, { grupo: g.grupoId, rodada: 1 });
+    expect(v.status).toBe("failed");
+    expect(v.error).toEqual({ code: "GRUPO_ENCERRADO", message: "O grupo foi encerrado." });
+    expect(await paresDoGrupo(g.grupoId)).toHaveLength(0);
+    const grupo = (await lerGrupo(g.grupoId))!;
+    expect(grupo.status).toBe("encerrado");
+    expect(grupo.rodadaAtual).toBe(0);
+  });
+
   test("restrição citando participante removido é ignorada: sorteia com os ativos", async () => {
     const g = await grupoCom(5);
     const [a, b, c, , d] = g.participantes as [string, string, string, string, string];

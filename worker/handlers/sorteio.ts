@@ -52,6 +52,7 @@ async function carregar(s: S, grupo: string, rodada: number): Promise<Carga> {
   });
   const g = grupos[0];
   if (!g) return s.fail("GRUPO_INEXISTENTE");
+  // Só aqui: encerrar o grupo é recusado com um command aberto (ruling R4, `statusSemTrava`).
   if (g.status === "encerrado") return s.fail("GRUPO_ENCERRADO");
   if (!rodadaValida(rodada, g.rodadaAtual, g.rodadaBase)) return s.fail("RODADA_INVALIDA");
 
@@ -73,6 +74,7 @@ async function carregar(s: S, grupo: string, rodada: number): Promise<Carga> {
  * Passo `gravarPares`. Relê os participantes ativos no mesmo passo do `s.done`: o organizador
  * ainda pode apagar participantes com o sorteio aberto (ruling R3: o `delete` fica fora das
  * `locks`), e um par com quem saiu não pode ser gravado → `s.fail("PARTICIPANTES_MUDARAM")`.
+ * O `encerrado` não é relido: encerrar o grupo é recusado com o sorteio aberto (ruling R4).
  * `ErroSorteio` (poucos participantes, restrições impossíveis) → `s.fail` com o código dele.
  * Senão, num `s.done` só: apaga os pares da rodada anterior (doador/receptor são one-to-one),
  * grava os novos por upsert na chave `<sorteioId>:<doador>` e marca o grupo `sorteado` (com
