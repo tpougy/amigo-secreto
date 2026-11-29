@@ -283,3 +283,17 @@ infra/front.sh
 - Passo 9 (`amigo-painel`): `apps:destroy --force` (sem prompt); `apps:list` sem `amigo-painel`. O app não tinha domínio próprio (nada a fazer na Cloudflare). O destroy desligou o painel do `instant-db` (o `instant` segue ligado e rodando) e não apagou o diretório do volume `amigo-workflows` (o `ow.db` continua lá, montado no `amigo-worker`).
 - Passo 10 (merge/push): `git merge --no-ff` (em vez do `--ff-only` do roteiro, por instrução do Thomaz) e `git push origin main`; SHA no relatório do corte.
 - Passo 11 (data real do corte e do desmonte): corte em 2026-11-28; desmontar o volume `amigo-workflows` a partir de **2026-12-28** (comentário de `infra/dokku/provisionar.sh` atualizado).
+
+## Execução pós-corte (2026-11-29)
+
+(Só contagens e status. Correções pós-corte da branch `fix/pos-corte-motor`, publicadas por um agente com autorização explícita do Thomaz até o merge; horários em UTC.)
+
+- Commit publicado: `c662a34` (rollback do worker: `4d64ef7`, a `main` do corte).
+- Pré-checagem (contagens antes): `sorteios` total 1 (`done` 1), `reaberturas` 0, `pedidosExclusao` 0; nenhum `pending`/`running` (sem execução da v2 antiga a retomar com os nomes de passo novos da `exclusao-conta`).
+- Push do Instant: push 1 com "No schema changes to apply!" e "Permissions updated!" (a negação explícita de `$streams`); push 2 com "No schema changes to apply!" e "No perms changes to apply!".
+- `provisionar.sh`: 1 mudança (`config:set NODE_ENV` em `amigo-worker`); o resto `ok`.
+- Worker: deploy ok (~03:15), `Running: true`, container com `GIT_REV=c662a34` e `NODE_ENV=production`; log `ic.worker.started` com `entities: 3`, `crons: 3`, zero linhas de erro.
+- MCP: deploy ok, `Running: true`, `mcp.iniciado` sem erros.
+- Front: `infra/front.sh` ok (19 arquivos novos); `GET /` e um asset do bundle em `amigo.tpou.gy`: HTTP 200.
+- E2E `--alvo producao`: exit 0; sorteio, reabertura, rodada 2 e `exclusao-conta` `done` (~0,3-0,4 s cada); restos da conta excluída todos 0; sobras todas 0. Contagens depois iguais às de antes; log do worker com 4 `ic.command.done` e sem erros.
+- Merge: `git merge --no-ff fix/pos-corte-motor` na `main` e `git push origin main`; SHA no relatório do deploy.
