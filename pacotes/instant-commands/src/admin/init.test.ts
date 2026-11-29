@@ -246,6 +246,50 @@ describe("cron()", () => {
   });
 });
 
+describe("startWorker: built-in ic-history-cleanup", () => {
+  const withHandlers = (db: ReturnType<typeof setup>["db"]) => {
+    db.handle(handler(pedir, { steps: {}, async run() {} }));
+    db.handle(handler(outro, { steps: {}, async run() {} }));
+  };
+
+  test("is registered by default with the documented defaults", async () => {
+    const { db, store, start } = setup();
+    withHandlers(db);
+    await start();
+    expect(store.schedules.get("ic-history-cleanup")).toMatchObject({ schedule: "0 5 * * *" });
+  });
+
+  test("options override the defaults", async () => {
+    const { db, store, start } = setup();
+    withHandlers(db);
+    await start({ history: { schedule: "0 3 * * *", timezone: "America/Sao_Paulo" } });
+    expect(store.schedules.get("ic-history-cleanup")).toMatchObject({ schedule: "0 3 * * *", timezone: "America/Sao_Paulo" });
+  });
+
+  test("history: false does not register it", async () => {
+    const { db, store, start } = setup();
+    withHandlers(db);
+    await start({ history: false });
+    expect(store.schedules.has("ic-history-cleanup")).toBe(false);
+  });
+
+  test("a user cron with the same name is a definition error", async () => {
+    const { db, start } = setup();
+    withHandlers(db);
+    db.cron(cron({ name: "ic-history-cleanup", schedule: "0 1 * * *", async run() {} }));
+    await expect(start()).rejects.toThrow(CommandDefinitionError);
+    await start({ history: false });
+  });
+
+  test("invalid options are definition errors before starting", async () => {
+    const { db, start } = setup();
+    withHandlers(db);
+    await expect(start({ history: { retentionDays: 0 } })).rejects.toThrow(CommandDefinitionError);
+    await expect(start({ history: { schedule: "nope" } })).rejects.toThrow(CommandDefinitionError);
+    await start();
+  });
+});
+
 describe("init()", () => {
   test("startWorker lists every command without a handler", async () => {
     const { start } = setup();

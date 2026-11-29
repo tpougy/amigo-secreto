@@ -3,6 +3,8 @@ import { init as adminInit, type InstantAdminDatabase, type InstantConfig, type 
 import type { CommandDecl } from "../define/types";
 import { errorClass } from "../engine/discovery";
 import type { CronDef, HandlerDef } from "../engine/handler-def";
+import { HISTORY_CRON_NAME, historyCleanupCron, type HistoryOptions } from "../engine/history-cleanup";
+import { CommandDefinitionError } from "../errors";
 import { InstantStore } from "../engine/instant-store";
 import { Scheduler, type WorkerOptions } from "../engine/scheduler";
 import type { Store } from "../engine/store";
@@ -10,6 +12,11 @@ import type { Store } from "../engine/store";
 export type SchemaWithCommands = InstantSchemaDef<any, any, any> & { commands: Record<string, CommandDecl<any>> };
 
 export type AdminWorkerOptions = WorkerOptions & {
+  /**
+   * The built-in `ic-history-cleanup` cron (old `icSteps` and finished `icRuns`; never commands).
+   * Options override the defaults (30 days, `"0 5 * * *"`, UTC); `false` does not register it.
+   */
+  history?: false | HistoryOptions;
   /** SIGTERM/SIGINT → `stopWorker()`, then exit 0 (even if stopping fails). Default true. */
   handleSignals?: boolean;
   /** Called after a signal-triggered stop. Default `process.exit`. */
@@ -80,7 +87,18 @@ export function init<S extends SchemaWithCommands, UseDates extends boolean = fa
       const missing = decls.filter((d) => !handlers.has(d.entity)).map((d) => d.name);
       if (missing.length) throw new Error(`instant-commands: no handler for command(s): ${missing.join(", ")}`);
 
-      const { handleSignals = true, exit = (code: number) => process.exit(code), wrapStore, ...opts } = o;
+      const { handleSignals = true, exit = (code: number) => process.exit(code), wrapStore, history, ...opts } = o;
+      // Validated before anything starts, like `cron()`.
+      const builtIn: CronDef[] = [];
+      if (history !== false) {
+        const def = historyCleanupCron(history ?? {});
+        if (crons.has(def.name)) {
+          throw new CommandDefinitionError(HISTORY_CRON_NAME, [
+            `a cron named "${HISTORY_CRON_NAME}" is already registered; remove it or pass history: false`,
+          ]);
+        }
+        builtIn.push(def);
+      }
       const log = opts.log ?? defaultLog;
       const uniqueAttrs: Record<string, string | undefined> = {};
       for (const d of decls) uniqueAttrs[d.entity] = d.uniqueAttr ?? undefined;
@@ -91,7 +109,7 @@ export function init<S extends SchemaWithCommands, UseDates extends boolean = fa
       const s = new Scheduler({
         store,
         defs,
-        crons: [...crons.values()],
+        crons: [...crons.values(), ...builtIn],
         db,
         // Replay twice (determinism check) unless NODE_ENV is "production": production deployments
         // MUST set NODE_ENV=production, or every command's `run` is replayed a second time.

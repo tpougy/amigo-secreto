@@ -3,8 +3,8 @@
 //   worker `bun --watch worker/main.ts` com as credenciais INSTANT_DEV_* e NODE_ENV=development;
 //   front  `vite dev` no `app`, com PUBLIC_INSTANT_* do app dev.
 // Logs com prefixo; Ctrl+C encerra tudo. As variáveis vêm do carregamento automático do Bun
-// (rode da raiz). Nunca imprime tokens. SORTEIO_SEGREDO vem do ambiente; sem ele, gera um aleatório
-// só para esta sessão (só o worker de dev o recebe; nunca é impresso nem gravado).
+// (rode da raiz). Nunca imprime tokens. O worker de dev recebe sempre um SORTEIO_SEGREDO
+// aleatório só desta sessão (nunca o do ambiente; nunca é impresso nem gravado).
 import { randomBytes } from "node:crypto";
 import { watch } from "node:fs";
 import { join } from "node:path";
@@ -99,8 +99,9 @@ const dev = {
   INSTANT_APP_ID: appId,
   INSTANT_ADMIN_TOKEN: token,
   NODE_ENV: "development",
-  // 64 caracteres hex (o mínimo do worker, `SEGREDO_MIN`): seeds de dev mudam a cada `bun run dev`.
-  SORTEIO_SEGREDO: env.SORTEIO_SEGREDO || randomBytes(32).toString("hex"),
+  // Sempre um segredo só de dev (64 hex, o mínimo do worker, `SEGREDO_MIN`): muda a cada `bun run dev`
+  // e nunca herda o SORTEIO_SEGREDO do ambiente (que pode ser o de produção).
+  SORTEIO_SEGREDO: randomBytes(32).toString("hex"),
 };
 rodar("worker", ["bun", "--watch", "worker/main.ts"], raiz, dev);
 rodar("front", ["bunx", "--bun", "vite", "dev"], join(raiz, "app"), {

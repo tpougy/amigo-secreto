@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { id } from "@instantdb/admin";
 import { adminTeste, criarGrupoTeste, criarUsuario, limparTudo, novoPrefixo, type Usuario } from "@amigo/instant/teste";
-import { contarGrupos, estatisticas, LOTE, limparHistorico, loteHistorico, reprocessar, reprocessarExclusoes } from "./crons";
+import { contarGrupos, estatisticas, reprocessar, reprocessarExclusoes } from "./crons";
 
 setDefaultTimeout(60_000);
 
@@ -17,93 +17,8 @@ afterAll(async () => {
 
 describe("declarações", () => {
   test("nomes e agendas de antes", () => {
-    expect(limparHistorico.name).toBe("limpar-historico");
     expect(estatisticas.name).toBe("atualizar-estatisticas");
     expect(reprocessarExclusoes.name).toBe("reprocessar-exclusoes");
-  });
-});
-
-describe("limpar-historico (loteHistorico)", () => {
-  const steps: string[] = [];
-  const runs: string[] = [];
-
-  afterAll(async () => {
-    await admin.transact([
-      ...steps.map((s) => admin.tx.icSteps[s]!.delete()),
-      ...runs.map((r) => admin.tx.icRuns[r]!.delete()),
-    ]);
-  });
-
-  async function step(diasAtras: number, agora: number) {
-    const sid = id();
-    steps.push(sid);
-    await admin.transact(
-      admin.tx.icSteps[sid]!.create({
-        key: `${PREFIXO}:${sid}`,
-        runKey: `${PREFIXO}:run`,
-        owner: "teste",
-        name: "passo",
-        createdAt: agora - diasAtras * DIA,
-      }),
-    );
-    return sid;
-  }
-
-  async function run(status: string, diasAtras: number, agora: number) {
-    const rid = id();
-    runs.push(rid);
-    const quando = agora - diasAtras * DIA;
-    await admin.transact(
-      admin.tx.icRuns[rid]!.create({
-        key: `${PREFIXO}:${rid}`,
-        name: `${PREFIXO}-cron`,
-        scheduledFor: quando,
-        status,
-        availableAt: quando,
-        attempts: 1,
-        createdAt: quando,
-        ...(status === "running" ? {} : { finishedAt: quando }),
-      }),
-    );
-    return rid;
-  }
-
-  const existe = async (entidade: "icSteps" | "icRuns", rid: string) =>
-    ((await admin.query({ [entidade]: { $: { where: { id: rid } } } } as never)) as Record<string, unknown[]>)[entidade]!
-      .length === 1;
-
-  test("apaga icSteps de 31 dias e runs encerrados antigos; mantém os de 29 dias e o run aberto", async () => {
-    const agora = Date.now();
-    const velho = await step(31, agora);
-    const novo = await step(29, agora);
-    const runVelho = await run("done", 31, agora);
-    const runFalhoVelho = await run("failed", 31, agora);
-    const runNovo = await run("done", 29, agora);
-    const runAberto = await run("running", 31, agora);
-
-    // Lotes até esvaziar (o app de teste pode ter outros registros antigos).
-    let r: Awaited<ReturnType<typeof loteHistorico>>;
-    do {
-      r = await loteHistorico(admin, agora);
-      expect(r.ops.length).toBeLessThanOrEqual(LOTE);
-      if (r.ops.length) await admin.transact(r.ops as never);
-    } while (r.ops.length === LOTE);
-
-    expect(await existe("icSteps", velho)).toBe(false);
-    expect(await existe("icSteps", novo)).toBe(true);
-    expect(await existe("icRuns", runVelho)).toBe(false);
-    expect(await existe("icRuns", runFalhoVelho)).toBe(false);
-    expect(await existe("icRuns", runNovo)).toBe(true);
-    expect(await existe("icRuns", runAberto)).toBe(true);
-  });
-
-  test("respeita o tamanho do lote", async () => {
-    const agora = Date.now();
-    await step(40, agora);
-    await step(40, agora);
-    const r = await loteHistorico(admin, agora, 1);
-    expect(r.ops).toHaveLength(1);
-    expect(r.steps).toBe(1);
   });
 });
 

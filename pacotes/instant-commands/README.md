@@ -295,7 +295,7 @@ await db.startWorker(); // throws if a command of the schema has no handler
 backoffs; `pending` commands arrive by subscription), `resubscribeMs` (5 min), `drainMs` (20 s),
 `lockSlot`, `log(ev, fields)` (one JSON line per event by default; fields hold only ids, counts,
 codes and class names), `devReplayTwice`, `handleSignals` (default true: SIGTERM/SIGINT stop the
-worker and exit 0).
+worker and exit 0), `history` (the built-in cleanup cron, see "Engine history cleanup").
 
 On start, every `running` command is replayed (its completed steps return their recorded outputs)
 and every `pending` one is picked up.
@@ -413,8 +413,8 @@ after `done`.
 - `EXPIRED`: past `deadline` (watchdog, see `command()` options) or older than `maxQueueAge` before
   the first start. A user whose device clock is far behind can hit `maxQueueAge` (`createdAt` comes
   from the device); the default message tells them to check the clock.
-- Delete old `icSteps` rows yourself (the cron above). Commands are app data: the engine never
-  deletes them.
+- Old `icSteps` and finished `icRuns` rows are deleted by the built-in `ic-history-cleanup` cron
+  (see "Engine history cleanup"). Commands are app data: the engine never deletes them.
 
 ### Scheduling and cancelling
 
@@ -429,6 +429,30 @@ after `done`.
   created elsewhere. **Cancelling a scheduled command that does not exist fails the step after its
   retries.** Schedule and cancel only what you know exists.
 - A cancelled command keeps no `errorCode`/`error` on the row; the front shows code `CANCELLED`.
+
+### Engine history cleanup
+
+`startWorker` registers a built-in cron named `ic-history-cleanup`, so no project has to write
+one. Each run deletes, in batches of at most 500 operations, every `icSteps` row with `createdAt`
+older than the retention and every finished (`done`, `failed`, `cancelled`) `icRuns` row with
+`finishedAt` older than the retention. Running and pending runs and command rows are never
+touched. Options (all optional):
+
+```ts
+await db.startWorker({
+  history: { retentionDays: 30, schedule: "0 5 * * *", timezone: "America/Sao_Paulo" },
+});
+```
+
+| Option | Default |
+| --- | --- |
+| `retentionDays` | `30` (positive integer) |
+| `schedule` | `"0 5 * * *"` |
+| `timezone` | UTC |
+
+Invalid values throw `CommandDefinitionError` from `startWorker`, before anything starts. Pass
+`history: false` to not register it (then clean up yourself). Registering your own cron named
+`ic-history-cleanup` is a definition error unless `history` is `false`.
 
 ### Crons
 
