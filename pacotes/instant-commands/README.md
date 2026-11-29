@@ -454,6 +454,8 @@ Invalid values throw `CommandDefinitionError` from `startWorker`, before anythin
 `history: false` to not register it (then clean up yourself). Registering your own cron named
 `ic-history-cleanup` is a definition error unless `history` is `false`.
 
+`icSteps` rows older than the retention are deleted regardless of the status of the run they belong to (a run that old is long past any deadline or retries).
+
 ### Crons
 
 - After downtime, a cron runs **once** to catch up (not once per missed slot).
