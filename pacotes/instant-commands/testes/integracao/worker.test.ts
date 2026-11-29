@@ -2,7 +2,7 @@
 // (v2 test app), with the organizer sending through the core front.
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { handler, init, type HandlerDef, type Passo } from "../../src/admin";
+import { handler, init, type HandlerDef, type Step } from "../../src/admin";
 import { StoreTransientError, type EngineOp, type Store } from "../../src/engine/store";
 import { uniqueValue } from "../../src/define/unique";
 import { createCommandStore, type CommandView } from "../../src/front/store";
@@ -40,7 +40,7 @@ type Hooks = { carregando?: () => Promise<void> };
 
 /** The sorteio handler of the tests: each pair becomes a `notas` row with a random id. */
 function sorteio(hooks: Hooks = {}) {
-  async function carregar(s: Passo<typeof sortear>, grupo: string, rodada: number): Promise<Carga> {
+  async function carregar(s: Step<typeof sortear>, grupo: string, rodada: number): Promise<Carga> {
     const { grupos } = await s.db.query({ grupos: { $: { where: { id: grupo } }, participantes: {} } });
     const g = grupos[0];
     if (!g) return s.fail("GRUPO_INEXISTENTE");
@@ -48,7 +48,7 @@ function sorteio(hooks: Hooks = {}) {
     await hooks.carregando?.();
     return { grupoId: g.id, rodada, participantes: g.participantes.map((p) => p.id).sort() };
   }
-  function gravarPares(s: Passo<typeof sortear>, c: Carga) {
+  function gravarPares(s: Step<typeof sortear>, c: Carga) {
     const n = c.participantes.length;
     const pares = c.participantes.map((doador, i) => ({ doador, receptor: c.participantes[(i + 1) % n]! }));
     return s.done(

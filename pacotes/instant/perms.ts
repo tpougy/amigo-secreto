@@ -15,12 +15,12 @@
 // worker começa o command: com o worker parado, um pedido `pending` segura a trava até o worker
 // voltar (e então expira ou roda). Um command `running` não passa dos 10 min.
 import type { InstantRules } from "@instantdb/core";
-import { perms, semCommandAberto } from "instant-commands/perms";
+import { perms, noOpenCommand } from "instant-commands/perms";
 import schema, { reabertura, sorteio, type AppSchema } from "./schema";
 
 /** CEL "sem sorteio nem reabertura aberta" no grupo em `caminho` (a partir do `data` da regra). */
 function semTravas(caminho: string): string {
-  return `${semCommandAberto(sorteio, caminho)} && ${semCommandAberto(reabertura, caminho)}`;
+  return `${noOpenCommand(sorteio, caminho)} && ${noOpenCommand(reabertura, caminho)}`;
 }
 
 const rules = {
@@ -47,7 +47,7 @@ const rules = {
       // `rodadaBase` só o worker grava (um valor alto liberaria rodadas além do limite).
       criadoAberto: "data.status == 'aberto' && data.rodadaAtual == 0 && data.rodadaBase == null",
       // Encerrar o grupo espera o sorteio/a reabertura em curso (a reabertura o devolveria a `aberto`).
-      // (`semCommandAberto` pede um caminho até o grupo; aqui o `data` já é o grupo.)
+      // (`noOpenCommand` pede um caminho até o grupo; aqui o `data` já é o grupo.)
       statusSemTrava:
         "!('status' in request.modifiedFields) || !('pending' in data.ref('sorteios.status') || 'running' in data.ref('sorteios.status') || 'pending' in data.ref('reaberturas.status') || 'running' in data.ref('reaberturas.status'))",
     },

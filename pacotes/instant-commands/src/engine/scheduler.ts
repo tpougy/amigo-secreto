@@ -57,7 +57,7 @@ function safeBackoff(item: Item, n: number): number {
   try {
     return backoffMs(policy, n);
   } catch {
-    return backoffMs(RETRY_PRESETS.padrao, n);
+    return backoffMs(RETRY_PRESETS.default, n);
   }
 }
 

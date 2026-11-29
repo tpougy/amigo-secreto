@@ -2,11 +2,11 @@
 // aberto de novo. O organizador não enxerga os pares (regra), então não consegue apagá-los: ele
 // cria uma `reaberturas` e o worker, como admin, desfaz o sorteio. Saídas de passo: só ids.
 // `reaberturas.error` é visível aos membros: só as mensagens do `errors` da declaração.
-import { handler, type Passo } from "instant-commands/admin";
+import { handler, type Step } from "instant-commands/admin";
 import schema from "@amigo/instant";
 import "../commands-register";
 
-type S = Passo<"reabertura">;
+type S = Step<"reabertura">;
 
 const aberto = (status: string | null | undefined) => status === "pending" || status === "running";
 
@@ -32,7 +32,7 @@ async function carregar(s: S, grupo: string): Promise<{ grupoId: string }> {
  * Passo `reabrir`. Relê o grupo (os pares e a `rodadaAtual` vêm daqui) e, num `s.done` só:
  * apaga todos os pares do grupo, grava `aberto` e `rodadaBase = rodadaAtual` (`upsert: false`:
  * grupo apagado no meio derruba a transação) e marca as outras reaberturas abertas do grupo
- * (duplo clique) `failed` com "não está sorteado". Se uma delas ficasse aberta (retry longo) até
+ * (duplo clique) `failed` com "não está sorteado". Se uma delas ficasse aberta (retry "long") até
  * depois de um sorteio novo, encontraria o grupo `sorteado` e apagaria os pares novos. As irmãs
  * são outros commands (`ctx.schedule.cancel` não as alcança): o status terminal é gravado direto,
  * e o motor não executa um command que já encontra terminal.
@@ -63,7 +63,7 @@ async function reabrir(s: S, grupoId: string) {
 
 /** O handler da `reabertura`. */
 export const reabertura = handler(schema.commands.reabertura, {
-  retry: "longo",
+  retry: "long",
   queue: { by: "grupo" },
   steps: { carregar, reabrir },
   async run(ctx, { grupo }) {

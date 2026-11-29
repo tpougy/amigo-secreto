@@ -62,8 +62,8 @@ export type StepCtxFor<D> = BaseCtx & {
   /** Ends as `failed` with a declared code, without retry. Use as `return s.fail(...)`. */
   fail: (code: DeclaredErrorCode<DeclFor<D>>) => never;
 };
-/** Step context of command `D`: `Passo<typeof schema.commands.x>` or `Passo<"x">`. */
-export type Passo<D> = StepCtxFor<D>;
+/** Step context of command `D`: `Step<typeof schema.commands.x>` or `Step<"x">`. */
+export type Step<D> = StepCtxFor<D>;
 
 export type StepFnFor<D> = (s: StepCtxFor<D>, ...args: any[]) => unknown;
 

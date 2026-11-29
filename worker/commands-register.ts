@@ -1,5 +1,5 @@
-// Registra o schema do app na `instant-commands/admin` (uma vez, no worker): tipa `Passo<...>`,
-// `s.db` e `Passo<"sorteio">` nos handlers.
+// Registra o schema do app na `instant-commands/admin` (uma vez, no worker): tipa `Step<...>`,
+// `s.db` e `Step<"sorteio">` nos handlers.
 import type { AppSchema } from "@amigo/instant";
 
 declare module "instant-commands/admin" {

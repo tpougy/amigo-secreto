@@ -4,7 +4,7 @@ import { command } from "../define/command";
 import { schema } from "../define/schema";
 import { MemoryStore } from "../engine/memory-store";
 import { CommandDefinitionError } from "../errors";
-import { commit, cron, done, handler, type Passo } from "./handler";
+import { commit, cron, done, handler, type Step } from "./handler";
 import { init } from "./init";
 import { z } from "zod";
 
@@ -47,8 +47,8 @@ const seed = (store: MemoryStore, entity: string, id: string, args: Record<strin
 
 describe("handler()", () => {
   test("builds the engine shape from the declaration", () => {
-    const step = (s: Passo<typeof pedir>) => s.done([], null);
-    const def = handler(pedir, { retry: "longo", queue: { by: "n" }, steps: { step }, async run() {} });
+    const step = (s: Step<typeof pedir>) => s.done([], null);
+    const def = handler(pedir, { retry: "long", queue: { by: "n" }, steps: { step }, async run() {} });
     expect(def.command).toMatchObject({
       name: "pedir",
       entity: "pedidos",

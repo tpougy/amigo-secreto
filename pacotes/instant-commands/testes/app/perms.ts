@@ -2,7 +2,7 @@
 // (`sorteios`, `reaberturas`) and the engine entities. `notas.create` uses `request.time`
 // (guarantee probed by garantias.test.ts).
 import type { InstantRules } from "@instantdb/core";
-import { perms, semCommandAberto } from "../../src/perms";
+import { perms, noOpenCommand } from "../../src/perms";
 import schema, { sortear, type TestSchemaV2 } from "./schema";
 
 const base = {
@@ -18,7 +18,7 @@ const base = {
     },
   },
   participantes: {
-    bind: { semSorteioAberto: semCommandAberto(sortear, "grupo") },
+    bind: { semSorteioAberto: noOpenCommand(sortear, "grupo") },
     allow: {
       view: "true",
       create: "auth.id != null && semSorteioAberto",

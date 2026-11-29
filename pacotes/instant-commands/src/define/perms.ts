@@ -10,7 +10,7 @@ import type { CommandDecl, CommandSpecV2 } from "./types";
 import { mergePerms } from "./rules";
 import { uniqueCheck } from "./unique";
 
-export { semCommandAberto } from "./locks";
+export { noOpenCommand } from "./locks";
 
 const FALSE_ALL = { view: "false", create: "false", update: "false", delete: "false" } as const;
 

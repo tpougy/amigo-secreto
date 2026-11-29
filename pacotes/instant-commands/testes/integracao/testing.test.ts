@@ -2,7 +2,7 @@
 // on the server, and the view is read back as that user.
 import { afterAll, describe, expect, test } from "bun:test";
 import { id as newId } from "@instantdb/admin";
-import { handler, type Passo } from "../../src/admin";
+import { handler, type Step } from "../../src/admin";
 import { testCommand } from "../../src/admin/testing";
 import schema, { reabrir, sortear } from "../app/schema";
 import "../app/worker-register";
@@ -18,7 +18,7 @@ afterAll(async () => {
   for (const id of usuarios) await admin.auth.deleteUser({ id });
 }, 30_000);
 
-async function carregar(s: Passo<typeof sortear>, grupo: string) {
+async function carregar(s: Step<typeof sortear>, grupo: string) {
   const { grupos } = await s.db.query({ grupos: { $: { where: { id: grupo } }, participantes: {} } });
   const g = grupos[0];
   if (!g) return s.fail("GRUPO_INEXISTENTE");
@@ -26,7 +26,7 @@ async function carregar(s: Passo<typeof sortear>, grupo: string) {
   return { grupoId: g.id, n: g.participantes.length };
 }
 
-function gravar(s: Passo<typeof sortear>, c: { grupoId: string; n: number }) {
+function gravar(s: Step<typeof sortear>, c: { grupoId: string; n: number }) {
   return s.done([s.db.tx.grupos[c.grupoId]!.update({ status: "sorteado" }, { upsert: false })], { pares: c.n });
 }
 

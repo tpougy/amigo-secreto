@@ -9,7 +9,7 @@
 // `chave` são os de produção: mudá-los faria o push apagar dados.
 import { i } from "@instantdb/core";
 import { z } from "zod";
-import { command, schema as defineSchema, semCommandAberto } from "instant-commands/schema";
+import { command, schema as defineSchema, noOpenCommand } from "instant-commands/schema";
 import type { ValorResposta } from "@amigo/dominio";
 
 // Recusas do envio (antes de existir o pedido) comuns aos três commands; o front mostra a mensagem.
@@ -38,7 +38,7 @@ export const sorteio = command({
   // sorteio que falha libera a chave.
   unique: { args: ["grupo", "rodada"], attr: "chave" },
   // Enquanto o sorteio está aberto, as regras do app recusam mudanças nos participantes, nas
-  // restrições e no status do grupo (`semCommandAberto` em perms.ts).
+  // restrições e no status do grupo (`noOpenCommand` em perms.ts).
   locks: "grupo",
   bind: {
     ehOrganizador: "auth.id != null && auth.id in data.ref('grupo.organizador.id')",
@@ -50,7 +50,7 @@ export const sorteio = command({
       "(data.rodada <= 3 || data.ref('grupo.rodadaBase').exists(b, b != null && data.rodada - b <= 3)) && (data.rodada - 1) in data.ref('grupo.rodadaAtual')",
     grupoNaoEncerrado: "!('encerrado' in data.ref('grupo.status'))",
     // Com uma reabertura aberta, o sorteio espera: senão a reabertura apagaria os pares novos.
-    // O mesmo texto de `semCommandAberto(reabertura, "grupo")` (a reabertura é declarada depois).
+    // O mesmo texto de `noOpenCommand(reabertura, "grupo")` (a reabertura é declarada depois).
     semReaberturaAberta:
       "!('pending' in data.ref('grupo.reaberturas.status') || 'running' in data.ref('grupo.reaberturas.status'))",
   },
@@ -100,7 +100,7 @@ export const reabertura = command({
     ehOrganizador: "auth.id != null && auth.id in data.ref('grupo.organizador.id')",
     ehMembro: "auth.id != null && auth.id in data.ref('grupo.participantes.usuario.id')",
     grupoSorteado: "'sorteado' in data.ref('grupo.status')",
-    semSorteioAberto: semCommandAberto(sorteio, "grupo"),
+    semSorteioAberto: noOpenCommand(sorteio, "grupo"),
   },
   allow: {
     create: "ehOrganizador && grupoSorteado && semSorteioAberto",

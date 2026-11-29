@@ -5,7 +5,7 @@
 
 // ---- instant.schema.ts -----------------------------------------------------------------------
 import { i } from "@instantdb/core";
-import { command, schema as defineSchema, semCommandAberto } from "../../src/schema";
+import { command, schema as defineSchema, noOpenCommand } from "../../src/schema";
 
 const isOrganizer = "auth.id != null && auth.id in data.ref('group.organizer.id')";
 const isMember = "auth.id != null && auth.id in data.ref('group.participants.user.id')";
@@ -42,7 +42,7 @@ export const draw = command({
 const _schema = defineSchema({
   entities: {
     $users: i.entity({ email: i.string().unique().indexed().optional() }),
-    groups: i.entity({ title: i.string(), status: i.string() }),
+    groups: i.entity({ title: i.string(), status: i.string(), eventAt: i.number().indexed().optional() }),
     participants: i.entity({ name: i.string() }),
     pairs: i.entity({ giver: i.string(), receiver: i.string() }),
   },
@@ -77,7 +77,7 @@ import { perms } from "../../src/perms";
 const appRules = {
   groups: { allow: { view: "true", create: "auth.id != null", update: "auth.id in data.ref('organizer.id')", delete: "false" } },
   participants: {
-    bind: { noOpenDraw: semCommandAberto(draw, "group") },
+    bind: { noOpenDraw: noOpenCommand(draw, "group") },
     allow: {
       view: "true",
       create: "auth.id != null && noOpenDraw",
@@ -93,9 +93,9 @@ export const rules: InstantRules<AppSchema> = perms(schema, appRules);
 
 // ---- worker/draw.ts --------------------------------------------------------------------------
 import { id } from "@instantdb/admin";
-import { cron, handler, init as initWorker, type CronStepCtx, type Passo } from "../../src/admin";
+import { cron, handler, init as initWorker, type CronStepCtx, type Step } from "../../src/admin";
 
-// Once, in the worker: types `Passo<...>`, `s.db` and `Passo<"draw">` with the app schema.
+// Once, in the worker: types `Step<...>`, `s.db` and `Step<"draw">` with the app schema.
 declare module "../../src/admin" {
   interface Register {
     schema: AppSchema;
@@ -105,7 +105,7 @@ declare module "../../src/admin" {
 type Load = { groupId: string; participants: string[] };
 
 /** A read-only step: memoized by name (at least once). Its output holds only ids. */
-async function load(s: Passo<"draw">, group: string): Promise<Load> {
+async function load(s: Step<"draw">, group: string): Promise<Load> {
   const { groups } = await s.db.query({ groups: { $: { where: { id: group } }, participants: {} } });
   const g = groups[0];
   if (!g) return s.fail("GROUP_GONE");
@@ -114,7 +114,7 @@ async function load(s: Passo<"draw">, group: string): Promise<Load> {
 }
 
 /** The writing step: `s.done` applies the chunks and ends the command `done`, exactly once. */
-function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
+function savePairs(s: Step<typeof schema.commands.draw>, l: Load) {
   const n = l.participants.length;
   const pairs = l.participants.map((giver, k) => ({ giver, receiver: l.participants[(k + 1) % n]! }));
   return s.done(
@@ -128,7 +128,7 @@ function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
 }
 
 export const drawHandler = handler(schema.commands.draw, {
-  retry: "padrao", // or "longo", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
+  retry: "default", // or "long", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
   queue: { by: "group" }, // commands with the same group run one at a time
   steps: { load, savePairs }, // the key is the step name
   async run(ctx, { group }) {
@@ -138,24 +138,26 @@ export const drawHandler = handler(schema.commands.draw, {
   },
 });
 
-// ---- worker/cleanup.ts -----------------------------------------------------------------------
-/** Deletes the engine's step rows older than 30 days (this is the app's job). */
-async function purgeOldSteps(s: CronStepCtx) {
-  const cutoff = Date.now() - 30 * 24 * 3_600_000; // inside the step: `run` must stay deterministic
-  const { icSteps } = await s.db.query({ icSteps: { $: { where: { createdAt: { $lt: cutoff } }, limit: 500 } } });
+// ---- worker/close-groups.ts ------------------------------------------------------------------
+/** Closes drawn groups whose event is over: app data, so an app cron. */
+async function closePastGroups(s: CronStepCtx) {
+  const now = Date.now(); // inside the step: `run` must stay deterministic
+  const { groups } = await s.db.query({
+    groups: { $: { where: { status: "drawn", eventAt: { $lt: now } }, limit: 500 } },
+  });
   return s.commit(
-    icSteps.map((r) => s.db.tx.icSteps[r.id]!.delete()),
-    { deleted: icSteps.length },
+    groups.map((g) => s.db.tx.groups[g.id]!.update({ status: "closed" }, { upsert: false })),
+    { closed: groups.length },
   );
 }
 
-export const cleanup = cron({
-  name: "cleanup-steps",
+export const closeGroups = cron({
+  name: "close-past-groups",
   schedule: "0 3 * * *",
   timezone: "America/Sao_Paulo",
-  steps: { purgeOldSteps },
+  steps: { closePastGroups },
   async run(ctx) {
-    await ctx.steps.purgeOldSteps();
+    await ctx.steps.closePastGroups();
   },
 });
 
@@ -168,8 +170,9 @@ export async function main() {
     schema,
   });
   db.handle(drawHandler);
-  db.cron(cleanup);
-  await db.startWorker(); // throws if a command of the schema has no handler
+  db.cron(closeGroups);
+  // Also registers the built-in `ic-history-cleanup` cron (see "Engine history cleanup").
+  await db.startWorker({ history: { timezone: "America/Sao_Paulo" } }); // throws if a command has no handler
 }
 
 // ---- app/src/lib/instant.ts (front, Svelte 5) ------------------------------------------------

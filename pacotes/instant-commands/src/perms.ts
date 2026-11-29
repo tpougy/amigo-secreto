@@ -1,1 +1,1 @@
-export { perms, semCommandAberto } from "./define/perms";
+export { perms, noOpenCommand } from "./define/perms";

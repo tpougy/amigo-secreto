@@ -4,22 +4,22 @@ export type RetryPolicy = {
   backoffCoefficient: number;
   maximumInterval: string;
 };
-export type RetryPreset = "padrao" | "longo";
+export type RetryPreset = "default" | "long";
 
 export const RETRY_PRESETS: Record<RetryPreset, RetryPolicy> = {
-  padrao: { maximumAttempts: 10, initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "100s" },
-  longo: { maximumAttempts: 300, initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "60s" },
+  default: { maximumAttempts: 10, initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "100s" },
+  long: { maximumAttempts: 300, initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "60s" },
 };
 
 const POLICY_KEYS = ["maximumAttempts", "initialInterval", "backoffCoefficient", "maximumInterval"] as const;
 
 /**
- * The policy for a preset name or a partial override of `padrao` (explicit `undefined` keeps the
+ * The policy for a preset name or a partial override of `default` (explicit `undefined` keeps the
  * default). Throws on an unknown preset or key, an unparsable interval, a non-positive coefficient
  * or a negative/non-integer `maximumAttempts`, so `handler()`/`cron()` fail when declared (R11).
  */
 export function resolveRetry(r?: RetryPreset | Partial<RetryPolicy>): RetryPolicy {
-  if (r === undefined) return { ...RETRY_PRESETS.padrao };
+  if (r === undefined) return { ...RETRY_PRESETS.default };
   if (typeof r === "string") {
     if (!Object.hasOwn(RETRY_PRESETS, r)) {
       throw new Error(`unknown preset "${r}" (expected ${Object.keys(RETRY_PRESETS).join(" or ")})`);
@@ -27,7 +27,7 @@ export function resolveRetry(r?: RetryPreset | Partial<RetryPolicy>): RetryPolic
     return { ...RETRY_PRESETS[r] };
   }
   if (typeof r !== "object" || r === null) throw new Error("must be a preset name or a policy object");
-  const policy: RetryPolicy = { ...RETRY_PRESETS.padrao };
+  const policy: RetryPolicy = { ...RETRY_PRESETS.default };
   for (const [k, v] of Object.entries(r)) {
     if (!(POLICY_KEYS as readonly string[]).includes(k)) throw new Error(`unknown key "${k}"`);
     if (v !== undefined) (policy as Record<string, unknown>)[k] = v;

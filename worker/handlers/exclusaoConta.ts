@@ -4,12 +4,12 @@
 // antes do `done`: se esse passo esgotar as tentativas, o pedido fica `failed` e o reprocessamento
 // diário cria um novo. O pedido sobrevive ao usuário (sem cascata). Saídas de passo: só contagens.
 import { lookup } from "@instantdb/admin";
-import { handler, type Passo } from "instant-commands/admin";
+import { handler, type Step } from "instant-commands/admin";
 import { APELIDO_REMOVIDO, caminhoCapa, planoApagarConta, resumoPlano, type DadosConta } from "@amigo/dominio";
 import schema from "@amigo/instant";
 import "../commands-register";
 
-type S = Passo<"exclusao-conta">;
+type S = Step<"exclusao-conta">;
 type Resumo = ReturnType<typeof resumoPlano>;
 
 const SEM_RESUMO: Resumo = { anonimizadas: 0, semRefazer: 0, apagadas: 0, grupos: 0 };
@@ -97,7 +97,7 @@ async function apagarUsuario(s: S, usuarioId: string | null, resumo: Resumo) {
 
 /** O handler da `exclusao-conta`. Sem `queue`: pedidos de pessoas diferentes não competem. */
 export const exclusaoConta = handler(schema.commands["exclusao-conta"], {
-  retry: "longo",
+  retry: "long",
   steps: { apagarUsuario },
   async run(ctx, { usuario }) {
     // Sem `usuario`: o `$users` já sumiu (o link vai junto), nada a limpar. Com ele, `limparDados`

@@ -108,7 +108,7 @@ describe("perms() on the server", () => {
     }
   }, 30_000);
 
-  test("semCommandAberto: participantes.create refused while sortear is pending, accepted after done", async () => {
+  test("noOpenCommand: participantes.create refused while sortear is pending, accepted after done", async () => {
     const org = await criarUsuarioIC2(prefixo);
     const g = await grupoDe(org.id);
     const p = pedido(org.db, g, 1);

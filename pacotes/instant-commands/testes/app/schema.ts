@@ -1,7 +1,7 @@
 // Schema of the v2 test app (`instant-commands-teste-v2`), declared with `schema()`/`command()`.
 // Applied with testes/push-app-teste.sh.
 import { i } from "@instantdb/core";
-import { command, schema, semCommandAberto } from "../../src/schema";
+import { command, schema, noOpenCommand } from "../../src/schema";
 
 const ehOrganizador = "auth.id != null && auth.id in data.ref('grupo.organizador.id')";
 const ehMembro = "auth.id != null && auth.id in data.ref('grupo.participantes.usuario.id')";
@@ -39,7 +39,7 @@ export const sortear = command({
 export const reabrir = command({
   entity: "reaberturas",
   args: { grupo: command.link("grupos", { reverse: "reaberturas", onDelete: "cascade" }) },
-  bind: { ehOrganizador, semSorteioAberto: semCommandAberto(sortear, "grupo") },
+  bind: { ehOrganizador, semSorteioAberto: noOpenCommand(sortear, "grupo") },
   allow: {
     create: "ehOrganizador && semSorteioAberto",
     view: "ehOrganizador",

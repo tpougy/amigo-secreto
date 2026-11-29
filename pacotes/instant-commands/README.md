@@ -31,11 +31,11 @@ adds a durable engine of its own that stores everything in Instant (no extra dat
 
 | Import | What it has | Browser-safe |
 |---|---|---|
-| `instant-commands/schema` | `schema`, `command`, `semCommandAberto`, `uniqueValue` | yes |
-| `instant-commands/perms` | `perms`, `semCommandAberto` | yes |
+| `instant-commands/schema` | `schema`, `command`, `noOpenCommand`, `uniqueValue` | yes |
+| `instant-commands/perms` | `perms`, `noOpenCommand` | yes |
 | `instant-commands/svelte` | `init` (the `@instantdb/svelte` client plus `useCommand`) | yes |
 | `instant-commands/core` | `init` (the `@instantdb/core` client plus `commandStore`) | yes |
-| `instant-commands/admin` | `init` (the `@instantdb/admin` client plus `handle`, `cron`, `startWorker`, `stopWorker`), `handler`, `cron`, `commit`, `done`, types (`Passo`, `Register`, ...) | no |
+| `instant-commands/admin` | `init` (the `@instantdb/admin` client plus `handle`, `cron`, `startWorker`, `stopWorker`), `handler`, `cron`, `commit`, `done`, types (`Step`, `Register`, ...) | no |
 | `instant-commands/testing` | `runCommand`, `testCommand`, `MemoryStore` | no |
 
 ### Complete example
@@ -46,7 +46,7 @@ The example is compiled by `testes/tipos/readme.ts`; keep both in sync.
 
 ```ts
 import { i } from "@instantdb/core";
-import { command, schema as defineSchema, semCommandAberto } from "instant-commands/schema";
+import { command, schema as defineSchema, noOpenCommand } from "instant-commands/schema";
 
 const isOrganizer = "auth.id != null && auth.id in data.ref('group.organizer.id')";
 const isMember = "auth.id != null && auth.id in data.ref('group.participants.user.id')";
@@ -83,7 +83,7 @@ export const draw = command({
 const _schema = defineSchema({
   entities: {
     $users: i.entity({ email: i.string().unique().indexed().optional() }),
-    groups: i.entity({ title: i.string(), status: i.string() }),
+    groups: i.entity({ title: i.string(), status: i.string(), eventAt: i.number().indexed().optional() }),
     participants: i.entity({ name: i.string() }),
     pairs: i.entity({ giver: i.string(), receiver: i.string() }),
   },
@@ -123,7 +123,7 @@ Declarations are validated when the module loads (`CommandDefinitionError` lists
 | `entity` | The command entity (one row per request). The command's name is its key in `commands` (or `name`). |
 | `args` | `i.*` attributes and `command.link(target, { reverse, onDelete?, name? })`. Link args are passed as ids. |
 | `unique` | `{ args, attr? }`: one open-or-done command per combination of these args (links and integers only). `attr` defaults to `uniqueKey`. A `failed`/`cancelled` command releases it. |
-| `locks` | A link arg. While a command is open (`pending`/`running`), rules built with `semCommandAberto(decl, path)` refuse changes. Requires `deadline`. |
+| `locks` | A link arg. While a command is open (`pending`/`running`), rules built with `noOpenCommand(decl, path)` refuse changes. Requires `deadline`. |
 | `bind`, `allow` | Instant rule pieces. `allow.create`/`view` are required; `delete` is needed when a link cascades; `allow.link` per link arg. `update`/`unlink` are always `false`. |
 | `rateLimit` | Instant's rate limit shape, per user. |
 | `result` | `i.json<T>()` (type only) or a Standard Schema, validated in the worker before `done` is written (synchronous schemas only): an invalid result ends `failed`/`UNEXPECTED` without retry (log `ic.invalid_result`, issue count only), and the schema's output (after transforms) is what gets stored. |
@@ -139,13 +139,13 @@ Declarations are validated when the module loads (`CommandDefinitionError` lists
 ```ts
 import type { InstantRules } from "@instantdb/core";
 import { perms } from "instant-commands/perms";
-import { semCommandAberto } from "instant-commands/schema";
+import { noOpenCommand } from "instant-commands/schema";
 import schema, { draw, type AppSchema } from "./instant.schema";
 
 const appRules = {
   groups: { allow: { view: "true", create: "auth.id != null", update: "auth.id in data.ref('organizer.id')", delete: "false" } },
   participants: {
-    bind: { noOpenDraw: semCommandAberto(draw, "group") },
+    bind: { noOpenDraw: noOpenCommand(draw, "group") },
     allow: {
       view: "true",
       create: "auth.id != null && noOpenDraw",
@@ -169,10 +169,10 @@ limit. Clients can never `update` a command; the engine entities are closed to c
 
 ```ts
 import { id } from "@instantdb/admin";
-import { handler, type Passo } from "instant-commands/admin";
+import { handler, type Step } from "instant-commands/admin";
 import schema, { type AppSchema } from "../instant.schema";
 
-// Once, in the worker: types `Passo<...>`, `s.db` and `Passo<"draw">` with the app schema.
+// Once, in the worker: types `Step<...>`, `s.db` and `Step<"draw">` with the app schema.
 declare module "instant-commands/admin" {
   interface Register {
     schema: AppSchema;
@@ -182,7 +182,7 @@ declare module "instant-commands/admin" {
 type Load = { groupId: string; participants: string[] };
 
 /** A read-only step: memoized by name (at least once). Its output holds only ids. */
-async function load(s: Passo<"draw">, group: string): Promise<Load> {
+async function load(s: Step<"draw">, group: string): Promise<Load> {
   const { groups } = await s.db.query({ groups: { $: { where: { id: group } }, participants: {} } });
   const g = groups[0];
   if (!g) return s.fail("GROUP_GONE");
@@ -191,7 +191,7 @@ async function load(s: Passo<"draw">, group: string): Promise<Load> {
 }
 
 /** The writing step: `s.done` applies the chunks and ends the command `done`, exactly once. */
-function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
+function savePairs(s: Step<typeof schema.commands.draw>, l: Load) {
   const n = l.participants.length;
   const pairs = l.participants.map((giver, k) => ({ giver, receiver: l.participants[(k + 1) % n]! }));
   return s.done(
@@ -205,7 +205,7 @@ function savePairs(s: Passo<typeof schema.commands.draw>, l: Load) {
 }
 
 export const drawHandler = handler(schema.commands.draw, {
-  retry: "padrao", // or "longo", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
+  retry: "default", // or "long", or { maximumAttempts, initialInterval, backoffCoefficient, maximumInterval }
   queue: { by: "group" }, // commands with the same group run one at a time
   steps: { load, savePairs }, // the key is the step name
   async run(ctx, { group }) {
@@ -222,12 +222,12 @@ export const drawHandler = handler(schema.commands.draw, {
 |---|---|
 | `steps` | Named step functions `(s, ...args)`. `ctx.steps.<name>(...args)` runs one as a durable step; the key is the name, stable across renames and minification. Names starting with `$` are reserved. |
 | `run(ctx, args)` | Orchestrates the steps. Returns the result, or a step's `s.done(...)`. |
-| `retry` | `"padrao"` (10 attempts, 1 s → 100 s), `"longo"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. Validated by `handler()`/`cron()`: an unknown preset or key, an unparsable interval (`"100ms"`, `"1s"`, `"5m"`, `"2h"`, `"7d"`), a coefficient ≤ 0 or a negative/non-integer `maximumAttempts` throws `CommandDefinitionError`. |
+| `retry` | `"default"` (10 attempts, 1 s → 100 s), `"long"` (300 attempts, 1 s → 60 s) or a partial policy. Attempts that fail leave only counters, never exception text. Validated by `handler()`/`cron()`: an unknown preset or key, an unparsable interval (`"100ms"`, `"1s"`, `"5m"`, `"2h"`, `"7d"`), a coefficient ≤ 0 or a negative/non-integer `maximumAttempts` throws `CommandDefinitionError`. |
 | `queue` | `{ by: arg }`: commands with the same value of that arg (any command type) run one at a time, in memory. |
 | `onFailure(f)` | Chunks applied in the failure transaction (`f.command`, `f.code`, `f.db`). |
 | `afterFailure(f)` | Best-effort effects after the failure is written. |
 
-The step context (`Passo<typeof schema.commands.x>` or `Passo<"x">`) has `db` (the admin db),
+The step context (`Step<typeof schema.commands.x>` or `Step<"x">`) has `db` (the admin db),
 `command` (the row, with typed `args`), and:
 
 - `s.done(chunks, result)`: one transaction with the chunks, the step guard and the terminal; ends `done`.
@@ -242,28 +242,30 @@ The step context (`Passo<typeof schema.commands.x>` or `Passo<"x">`) has `db` (t
 step is retried with backoff; when the attempts run out the command ends `failed`/`UNEXPECTED`.
 A commit/done holds at most 500 operations (a larger one is a definition error).
 
-#### 4. A cron (`worker/cleanup.ts`)
+#### 4. A cron (`worker/close-groups.ts`)
 
 ```ts
 import { cron, type CronStepCtx } from "instant-commands/admin";
 
-/** Deletes the engine's step rows older than 30 days (this is the app's job). */
-async function purgeOldSteps(s: CronStepCtx) {
-  const cutoff = Date.now() - 30 * 24 * 3_600_000; // inside the step: `run` must stay deterministic
-  const { icSteps } = await s.db.query({ icSteps: { $: { where: { createdAt: { $lt: cutoff } }, limit: 500 } } });
+/** Closes drawn groups whose event is over: app data, so an app cron. */
+async function closePastGroups(s: CronStepCtx) {
+  const now = Date.now(); // inside the step: `run` must stay deterministic
+  const { groups } = await s.db.query({
+    groups: { $: { where: { status: "drawn", eventAt: { $lt: now } }, limit: 500 } },
+  });
   return s.commit(
-    icSteps.map((r) => s.db.tx.icSteps[r.id]!.delete()),
-    { deleted: icSteps.length },
+    groups.map((g) => s.db.tx.groups[g.id]!.update({ status: "closed" }, { upsert: false })),
+    { closed: groups.length },
   );
 }
 
-export const cleanup = cron({
-  name: "cleanup-steps",
+export const closeGroups = cron({
+  name: "close-past-groups",
   schedule: "0 3 * * *",
   timezone: "America/Sao_Paulo",
-  steps: { purgeOldSteps },
+  steps: { closePastGroups },
   async run(ctx) {
-    await ctx.steps.purgeOldSteps();
+    await ctx.steps.closePastGroups();
   },
 });
 ```
@@ -272,13 +274,16 @@ A cron has the same context without `command`, `done` and `fail`. Each run is a 
 `runOnStart: true` also runs it when the worker starts. The schedule and time zone are validated when
 declared.
 
+Crons are for the app's own periodic work. The engine's history (`icSteps`, `icRuns`) is not: the
+worker cleans it up by itself with a built-in cron (see [Engine history cleanup](#engine-history-cleanup)).
+
 #### 5. The worker (`worker/main.ts`)
 
 ```ts
 import { init } from "instant-commands/admin";
 import schema from "../instant.schema";
 import { drawHandler } from "./draw";
-import { cleanup } from "./cleanup";
+import { closeGroups } from "./close-groups";
 
 const db = init({
   appId: process.env.INSTANT_APP_ID!,
@@ -287,8 +292,9 @@ const db = init({
   schema,
 });
 db.handle(drawHandler);
-db.cron(cleanup);
-await db.startWorker(); // throws if a command of the schema has no handler
+db.cron(closeGroups);
+// Also registers the built-in `ic-history-cleanup` cron (see "Engine history cleanup").
+await db.startWorker({ history: { timezone: "America/Sao_Paulo" } }); // throws if a command has no handler
 ```
 
 `startWorker` options: `concurrency` (2), `pollMs` (30 s, for scheduled commands, sleeps and
@@ -432,11 +438,22 @@ after `done`.
 
 ### Engine history cleanup
 
-`startWorker` registers a built-in cron named `ic-history-cleanup`, so no project has to write
-one. Each run deletes, in batches of at most 500 operations, every `icSteps` row with `createdAt`
-older than the retention and every finished (`done`, `failed`, `cancelled`) `icRuns` row with
-`finishedAt` older than the retention. Running and pending runs and command rows are never
-touched. Options (all optional):
+Every step leaves a row in `icSteps` and every cron run a row in `icRuns`; nothing in the engine
+needs them once a run is long over. So `startWorker` registers a built-in cron named
+`ic-history-cleanup` and no project has to write one. It is on by default: the example above only
+passes `history` to set the time zone.
+
+Each run deletes:
+
+- every `icSteps` row with `createdAt` older than the retention, whatever the status of its command
+  or run (a run that old is long past any deadline or retries);
+- every finished (`done`, `failed`, `cancelled`) `icRuns` row with `finishedAt` older than the retention.
+
+`pending` and `running` runs are never touched, and neither are command rows: commands are app data
+(the app decides if and when to delete them). The deletions go in batches of at most 500 operations,
+each batch a durable step (after a crash, the run resumes after the last committed batch); one run does at most 200 batches
+(100,000 rows) and leaves the rest to the next run. Otherwise it is a normal cron: each run is an
+`icRuns` row and shows up in the worker log (`ic.cron.*` events).
 
 ```ts
 await db.startWorker({
@@ -451,10 +468,9 @@ await db.startWorker({
 | `timezone` | the process time zone (as in `cron()`; UTC only if the process runs in UTC) |
 
 Invalid values throw `CommandDefinitionError` from `startWorker`, before anything starts. Pass
-`history: false` to not register it (then clean up yourself). Registering your own cron named
-`ic-history-cleanup` is a definition error unless `history` is `false`.
-
-`icSteps` rows older than the retention are deleted regardless of the status of the run they belong to (a run that old is long past any deadline or retries).
+`history: false` to turn it off (then the history grows until you clean it up yourself).
+Registering your own cron named `ic-history-cleanup` is a definition error unless `history` is
+`false`.
 
 ### Crons
 

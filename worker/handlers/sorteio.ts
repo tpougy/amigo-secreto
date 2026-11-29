@@ -6,7 +6,7 @@
 // segredo nunca vão para saída de passo nem para log. `sorteios.error` é visível aos membros: só
 // as mensagens do `errors` da declaração (pacotes/instant/schema.ts) ou o `defaultErrorMessage`.
 import { lookup } from "@instantdb/admin";
-import { handler, type Passo } from "instant-commands/admin";
+import { handler, type Step } from "instant-commands/admin";
 import { ErroSorteio, sortear, type Restricao } from "@amigo/dominio";
 import schema from "@amigo/instant";
 import "../commands-register";
@@ -32,7 +32,7 @@ export type Carga = {
   paresAntigos: string[];
 };
 
-type S = Passo<"sorteio">;
+type S = Step<"sorteio">;
 
 const ativosDe = (participantes: { id: string; removido?: boolean | null }[]) =>
   participantes.filter((p) => !p.removido).map((p) => p.id).sort();
@@ -112,7 +112,7 @@ async function gravarPares(s: S, carga: Carga, segredo: string) {
 export function sorteio(opcoes: { segredo: string }) {
   const segredo = validarSegredo(opcoes.segredo);
   return handler(schema.commands.sorteio, {
-    retry: "longo",
+    retry: "long",
     queue: { by: "grupo" },
     steps: {
       carregar,
