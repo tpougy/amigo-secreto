@@ -19,7 +19,7 @@
   "devDependencies": {
     "@amigo/dominio": "workspace:*",
     "@amigo/instant": "workspace:*",
-    "instant-commands": "workspace:*",
+    "instant-commands": "0.1.0",
     "@instantdb/admin": "1.0.67"
   }
 }

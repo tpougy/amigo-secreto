@@ -14,7 +14,7 @@
     "@instantdb/admin": "1.0.67",
     "@instantdb/core": "1.0.67",
     "@amigo/dominio": "workspace:*",
-    "instant-commands": "workspace:*",
+    "instant-commands": "0.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

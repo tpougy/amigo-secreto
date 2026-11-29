@@ -11,7 +11,7 @@
         "@amigo/dominio": "workspace:*",
         "@amigo/instant": "workspace:*",
         "@instantdb/admin": "1.0.67",
-        "instant-commands": "workspace:*",
+        "instant-commands": "0.1.0",
       },
     },
     "app": {
@@ -24,7 +24,7 @@
         "@fontsource-variable/geist-mono": "^5.3.0",
         "@instantdb/core": "1.0.67",
         "@instantdb/svelte": "1.0.67",
-        "instant-commands": "workspace:*",
+        "instant-commands": "0.1.0",
         "jsqr": "^1.4.0",
         "mode-watcher": "^1.1.0",
         "qrcode": "1.5.4",
@@ -82,27 +82,11 @@
         "@amigo/dominio": "workspace:*",
         "@instantdb/admin": "1.0.67",
         "@instantdb/core": "1.0.67",
-        "instant-commands": "workspace:*",
+        "instant-commands": "0.1.0",
         "zod": "4.6.7",
       },
       "devDependencies": {
         "@types/bun": "1.4.5",
-      },
-    },
-    "pacotes/instant-commands": {
-      "name": "instant-commands",
-      "dependencies": {
-        "@instantdb/admin": "1.0.67",
-        "@instantdb/core": "1.0.67",
-        "@standard-schema/spec": "1.1.0",
-        "croner": "9.1.0",
-      },
-      "devDependencies": {
-        "@instantdb/svelte": "1.0.67",
-        "@types/bun": "1.4.5",
-        "svelte": "^5.57.3",
-        "typescript": "5.9.3",
-        "zod": "4.6.7",
       },
     },
     "scripts/seed": {
@@ -123,7 +107,7 @@
         "@amigo/dominio": "workspace:*",
         "@amigo/instant": "workspace:*",
         "@instantdb/admin": "1.0.67",
-        "instant-commands": "workspace:*",
+        "instant-commands": "0.1.0",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -537,7 +521,7 @@
 
     "inline-style-parser": ["inline-style-parser@0.2.7", "", {}, "sha512-Nb2ctOyNR8DqQoR0OwRG95uNWIC0C1lCgf5Naz5H6Ji72KZ8OcFZLz2P5sNgwlyoJ8Yif11oMuYs5pBQa86csA=="],
 
-    "instant-commands": ["instant-commands@workspace:pacotes/instant-commands"],
+    "instant-commands": ["instant-commands@0.1.0", "", { "dependencies": { "@standard-schema/spec": "1.1.0", "croner": "9.1.0" }, "peerDependencies": { "@instantdb/admin": "1.0.67", "@instantdb/core": "1.0.67", "@instantdb/svelte": "1.0.67", "svelte": "^5.0.0" }, "optionalPeers": ["@instantdb/admin", "@instantdb/svelte", "svelte"] }, "sha512-MsJ7BlKa9e9W0gL3iaJhk6NQ+4+HQmzub3ybcadb+f/wnLhliI+8Wlt6y4WHYMtFcNTSJugdoI/gu+hHPQj6qg=="],
 
     "ip-address": ["ip-address@10.7.6", "", {}, "sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg=="],
 
@@ -856,8 +840,6 @@
     "express/cookie": ["cookie@0.7.2", "", {}, "sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w=="],
 
     "fastmcp/yargs": ["yargs@18.2.0", "", { "dependencies": { "cliui": "^9.0.1", "escalade": "^3.1.1", "get-caller-file": "^2.0.5", "string-width": "^8.2.1", "y18n": "^5.0.5", "yargs-parser": "^22.0.0" } }, "sha512-9OpKOLeaoNFecEp7P6iYbzze/5CqWoH7N3SMs/6y1XF4nMvFMspEGZzJ6uFi9MmQwXhyzqYoSEKO3tvA3Z/o2w=="],
-
-    "instant-commands/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 
     "mode-watcher/runed": ["runed@0.25.0", "", { "dependencies": { "esm-env": "^1.0.0" }, "peerDependencies": { "svelte": "^5.7.0" } }, "sha512-7+ma4AG9FT2sWQEA0Egf6mb7PBT2vHyuHail1ie8ropfSjvZGtEAx8YTmUjv/APCsdRRxEVvArNjALk9zFSOrg=="],
 

@@ -11,13 +11,14 @@ const SAIDA = join(APP, "build");
 
 /** Módulos que nunca podem entrar no bundle (caminhos dos `sources` dos source maps). */
 const MODULOS_PROIBIDOS = [
-  /instant-commands\/src\/admin\//,
-  // `engine/retry.ts` é puro (as declarações validam durações com ele); o resto do motor não entra.
-  /instant-commands\/src\/engine\/(?!retry\.ts$)/,
+  /instant-commands\/(src|dist)\/admin\//,
+  // `engine/retry` é puro (as declarações validam durações com ele); o resto do motor não entra.
+  // `src/` era a cópia de workspace; `dist/` é o pacote do npm.
+  /instant-commands\/(src|dist)\/engine\/(?!retry\.(ts|js)$)/,
   /@instantdb\/admin\//,
 ];
 /** Textos que nunca podem aparecer no JS servido. */
-const TEXTOS_PROIBIDOS = ["SORTEIO_SEGREDO", "@instantdb/admin", "instant-commands/src/admin"];
+const TEXTOS_PROIBIDOS = ["SORTEIO_SEGREDO", "@instantdb/admin", "instant-commands/src/admin", "instant-commands/dist/admin"];
 
 function arquivos(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -50,7 +51,7 @@ test("o build do cliente não contém admin/motor do instant-commands, @instantd
 
     const fontes = maps.flatMap((m) => (JSON.parse(readFileSync(m, "utf8")) as { sources: string[] }).sources);
     // Controle: o front do instant-commands está lá (a lista de módulos é a do app de verdade).
-    expect(fontes.some((f) => f.includes("instant-commands/src/front/"))).toBe(true);
+    expect(fontes.some((f) => /instant-commands\/(src|dist)\/front\//.test(f))).toBe(true);
     expect(fontes.filter((f) => MODULOS_PROIBIDOS.some((re) => re.test(f)))).toEqual([]);
 
     const achados = js.flatMap((f) => {
