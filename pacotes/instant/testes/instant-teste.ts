@@ -200,19 +200,72 @@ export async function simularReabertura(a: Admin, grupoId: string): Promise<void
   ]);
 }
 
-/** Apaga (via admin) os grupos dos organizadores do prefixo e os usuários do prefixo. */
+/**
+ * Apaga (via admin) tudo o que os testes do prefixo criaram: os grupos dos organizadores do prefixo
+ * (sorteios, reaberturas, participantes etc. vão em cascata), os pedidos de exclusão dos usuários do
+ * prefixo (o link com `$users` não tem cascata), os usuários (o `deleteUser` leva os refresh tokens)
+ * e, por fim, o histórico do motor que ficou sem dono (`limparOrfaos`).
+ */
 export async function limparTudo(prefixo: string): Promise<void> {
   const a = admin();
   const { $users } = await a.query({
-    $users: { $: { where: { email: { $like: `${prefixo}-%` } } }, gruposOrganizados: {} },
+    $users: { $: { where: { email: { $like: `${prefixo}-%` } } }, gruposOrganizados: {}, pedidosExclusao: {} },
   });
   const grupoIds = $users.flatMap((u) => u.gruposOrganizados.map((g) => g.id));
-  if (grupoIds.length) {
-    await a.transact(grupoIds.map((g) => a.tx.grupos[g]!.delete()));
-  }
+  await apagarEmLotes("grupos", grupoIds);
+  await apagarEmLotes("pedidosExclusao", $users.flatMap((u) => u.pedidosExclusao.map((p) => p.id)));
   for (const u of $users) {
     await a.auth.deleteUser({ id: u.id });
   }
+  await limparOrfaos();
+}
+
+const LOTE = 100;
+
+/** `delete` em lotes, como admin, dos ids de um namespace do app de teste. */
+export async function apagarEmLotes(ns: string, ids: string[]): Promise<void> {
+  const a = admin();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const t = (a.tx as any)[ns];
+  for (let i = 0; i < ids.length; i += LOTE) {
+    await a.transact(ids.slice(i, i + LOTE).map((x) => t[x].delete()));
+  }
+}
+
+/**
+ * Sobras que nenhum teste consegue apagar pelo próprio prefixo, no app de TESTE:
+ * - pedidos de exclusão sem usuário (o handler `exclusao-conta` apaga a conta, e o pedido, sem
+ *   cascata, perde o link);
+ * - `icSteps` cujo dono não existe mais. O motor grava os passos com `owner` = `<entidade>:<id>` (o
+ *   command) ou `icRuns:<id>` (o cron), sem link: apagar o command não leva os passos.
+ * No app de teste, as duas coisas só podem ser sobra de teste já terminado (as suítes rodam em série).
+ */
+export async function limparOrfaos(): Promise<{ pedidos: number; passos: number }> {
+  const a = admin();
+  const { pedidosExclusao } = await a.query({ pedidosExclusao: { usuario: {} } });
+  const pedidos = pedidosExclusao.filter((p) => !p.usuario).map((p) => p.id);
+  await apagarEmLotes("pedidosExclusao", pedidos);
+
+  const { icSteps } = await a.query({ icSteps: {} });
+  const porEntidade = new Map<string, Set<string>>();
+  for (const s of icSteps) {
+    const [ent, dono] = s.owner.split(":");
+    if (!ent || !dono) continue;
+    if (!porEntidade.has(ent)) porEntidade.set(ent, new Set());
+    porEntidade.get(ent)!.add(dono);
+  }
+  const vivos = new Set<string>();
+  for (const [ent, ids] of porEntidade) {
+    const lista = [...ids];
+    for (let i = 0; i < lista.length; i += LOTE) {
+      const consulta = { [ent]: { $: { where: { id: { $in: lista.slice(i, i + LOTE) } } } } };
+      const r = (await a.query(consulta as never)) as Record<string, { id: string }[] | undefined>;
+      for (const x of r[ent] ?? []) vivos.add(`${ent}:${x.id}`);
+    }
+  }
+  const passos = icSteps.filter((s) => !vivos.has(s.owner)).map((s) => s.id);
+  await apagarEmLotes("icSteps", passos);
+  return { pedidos: pedidos.length, passos: passos.length };
 }
 
 /** Executa e devolve o erro lançado (ou falha se não lançar). */

@@ -11,7 +11,9 @@
   ],
   "scripts": {
     "dev": "bun scripts/dev.ts",
-    "test": "bun run --sequential --workspaces --if-present test"
+    "test": "bun run --sequential --workspaces --if-present test",
+    "limpar-apps-teste": "bun --env-file=.env scripts/limpar-apps-teste.ts",
+    "e2e:dev": "bun --env-file=.env scripts/e2e-dev.ts"
   },
   "dependencies": {
     "@instantdb/core": "1.0.67"

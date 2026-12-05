@@ -1,6 +1,7 @@
 // Boot do worker: sem SORTEIO_SEGREDO válido, log claro e saída 1 antes de tocar no Instant; com
-// tudo configurado (app de TESTE), sobe o motor v2 e para limpo com SIGTERM.
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+// tudo configurado (app de TESTE), sobe o motor V3 e para limpo com SIGTERM.
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { adminTeste, apagarEmLotes, limparOrfaos } from "@amigo/instant/teste";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,19 @@ function rodar(env: Record<string, string>) {
 }
 
 describe("worker/main.ts", () => {
+  // O boot com o app de teste roda o cron `atualizar-estatisticas` (runOnStart): uma linha de
+  // `icRuns` e os passos dela. Saem no fim, passe ou falhe. `icSchedules` (configuração, id fixo por
+  // cron) e o registro real de `estatisticas` (id fixo) não acumulam e ficam.
+  let inicio: number | undefined;
+  afterAll(async () => {
+    if (inicio === undefined) return;
+    const a = adminTeste();
+    // `createdAt` de `icRuns` não é indexado (o Instant recusa `$gte` sem índice): filtra aqui.
+    const { icRuns } = await a.query({ icRuns: {} });
+    await apagarEmLotes("icRuns", icRuns.filter((r) => r.createdAt >= inicio!).map((r) => r.id));
+    await limparOrfaos();
+  });
+
   test("sem SORTEIO_SEGREDO: sai com código 1 e log worker.segredo_invalido", () => {
     const r = rodar({});
     expect(r.codigo).toBe(1);
@@ -45,6 +59,7 @@ describe("worker/main.ts", () => {
   });
 
   test("com tudo (app de teste): sobe o motor e para com SIGTERM", async () => {
+    inicio = Date.now();
     const p = Bun.spawn([process.execPath, MAIN], {
       env: ambiente({
         SORTEIO_SEGREDO: SEGREDO_OK,

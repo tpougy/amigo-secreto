@@ -58,8 +58,14 @@ infra/instant/instant-push.sh teste
 infra/instant/instant-push.sh prod
 infra/instant/instant-origens.sh  # origens autorizadas do OAuth
 
-# E2E em produção (limpa o que cria)
+# E2E em produção (limpa o que cria, inclusive os icSteps dos commands)
 bun scripts/e2e-producao.ts
+# E2E no app de dev, com um worker local que o script sobe e para (não toca a produção)
+bun run e2e:dev
+
+# Apps Instant de teste/dev: contagens por namespace e limpeza de sobras (nunca produção)
+bun run limpar-apps-teste <teste|dev>            # só lista
+bun run limpar-apps-teste <teste|dev> --apagar   # apaga o que a lista marca como "sai"
 
 # Seed (padrão: app de teste)
 bun scripts/seed/seed.ts scripts/seed/exemplo.json [--app teste|prod]
@@ -89,6 +95,7 @@ Nenhum valor mora no repositório. O `.env` local não vai para o git.
 |---|---|---|
 | Admin token do Instant, produção | `/root/instant-apps/amigo-secreto.env` na VPS, `.env` local e `dokku config` dos apps `amigo-worker` e `amigo-mcp` (ao trocar o token, atualize todos) | Bitwarden (obrigatório) |
 | Admin token do Instant, teste | `/root/instant-apps/amigo-secreto-teste.env` na VPS e `.env` local | Bitwarden (obrigatório) |
+| Admin token do Instant, desenvolvimento | `/root/instant-apps/amigo-secreto-dev.env` na VPS e `.env` local (`infra/instant/instant-apps.sh` regrava as 7 variáveis do Instant) | Bitwarden (obrigatório) |
 | Google OAuth do site (client ID e secret) | Registrado no Instant (app de produção) | Bitwarden (obrigatório) |
 | Google OAuth do MCP (client ID e secret) | `dokku config` do `amigo-mcp` | Bitwarden (obrigatório) |
 | `app_id` do Instant | `.env` e `app/.env.production` | Público; anote junto dos tokens |
@@ -99,5 +106,5 @@ Nenhum valor mora no repositório. O `.env` local não vai para o git.
 Consultar os tokens do Instant na VPS (Thomaz):
 
 ```bash
-ssh vps-mercurio 'cat /root/instant-apps/amigo-secreto.env /root/instant-apps/amigo-secreto-teste.env; echo'
+ssh vps-mercurio 'cat /root/instant-apps/amigo-secreto.env /root/instant-apps/amigo-secreto-teste.env /root/instant-apps/amigo-secreto-dev.env; echo'
 ```

@@ -37,4 +37,4 @@ echo "ok: .env atualizado"
 # confere que as 7 variáveis gerenciadas têm valor (sem imprimir valores)
 validas=$(grep -c "${gerenciadas%=}=.\+" .env || true)
 echo "variáveis preenchidas: $validas/7"
-[ "$validas" = 9 ]
+[ "$validas" = 7 ]

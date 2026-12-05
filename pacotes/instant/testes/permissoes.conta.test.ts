@@ -86,10 +86,10 @@ describe("query_perms_check (admin debugQuery)", () => {
     }
   });
 
-  // ACHADO (ideias.md §10): nas `check-results` do instantdb-rust, `data.ref(...)` não é
-  // resolvido e toda checagem com ref sai `false`, inclusive a do par que de fato aparece em
-  // `result`. Teste marcado como `failing`: quando o servidor corrigir, ele fica vermelho.
-  test.failing("3b. check-results marca true só no par de A", async () => {
+  // ACHADO (ideias.md §10): nas `check-results` do instantdb-rust, `data.ref(...)` não era
+  // resolvido e toda checagem com ref saía `false`, inclusive a do par que de fato aparece em
+  // `result`. Corrigido no servidor: passa desde a atualização de 2026-12-05 (commit `70c4e3a5`).
+  test("3b. check-results marca true só no par de A", async () => {
     const r = await admin.asUser({ email: A.email }).debugQuery({ pares: {} });
     const checks = r.checkResults as { id: string; check: boolean }[];
     expect(checks.filter((c) => c.check).map((c) => c.id)).toEqual([parDeA]);

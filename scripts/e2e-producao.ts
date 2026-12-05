@@ -171,7 +171,16 @@ async function conferirPares(usuarios: Usuario[], participantes: string[], rodad
   confere(receptores.size === usuarios.length, "receptores distintos");
 }
 
-async function limpar(grupos: string[], pedidos: string[]): Promise<void> {
+/** Donos (`icSteps.owner`) dos passos que o worker gravou para os commands do e2e. */
+function donos(sorteios: string[], reaberturas: string[], pedidos: string[]): string[] {
+  return [
+    ...sorteios.map((x) => `sorteios:${x}`),
+    ...reaberturas.map((x) => `reaberturas:${x}`),
+    ...pedidos.map((x) => `pedidosExclusao:${x}`),
+  ];
+}
+
+async function limpar(grupos: string[], pedidos: string[], passosDe: string[]): Promise<void> {
   const { $users } = await admin.query({
     $users: { $: { where: { email: { $like: `${PREFIXO}-%` } } }, gruposOrganizados: {} },
   });
@@ -181,7 +190,14 @@ async function limpar(grupos: string[], pedidos: string[]): Promise<void> {
   // O pedido de exclusão sobrevive ao usuário (sem cascata).
   if (pedidos.length) await admin.transact(pedidos.map((p) => admin.tx.pedidosExclusao[p]!.delete()));
   for (const u of $users) await admin.auth.deleteUser({ id: u.id });
-  passo(`limpeza: ${grupoIds.length} grupo(s), ${pedidos.length} pedido(s), ${$users.length} usuário(s) apagados`);
+  // Os passos do motor (`icSteps`) não têm link com o command: apagar o command não os leva.
+  const { icSteps } = passosDe.length
+    ? await admin.query({ icSteps: { $: { where: { owner: { $in: passosDe } } } } })
+    : { icSteps: [] };
+  if (icSteps.length) await admin.transact(icSteps.map((s) => admin.tx.icSteps[s.id]!.delete()));
+  passo(
+    `limpeza: ${grupoIds.length} grupo(s), ${pedidos.length} pedido(s), ${$users.length} usuário(s), ${icSteps.length} passo(s) apagados`,
+  );
 }
 
 /** Confere que não sobrou nada do prefixo nem dos ids criados. */
@@ -191,6 +207,7 @@ async function conferirLimpeza(
   reaberturas: string[],
   participantes: string[],
   pedidos: string[],
+  passosDe: string[],
 ) {
   const ou = (ids: string[]) => ({ $in: ids.length ? ids : [id()] });
   const r = await admin.query({
@@ -201,6 +218,7 @@ async function conferirLimpeza(
     reaberturas: { $: { where: { id: ou(reaberturas) } } },
     participantes: { $: { where: { id: ou(participantes) } } },
     pares: { $: { where: { "sorteio.id": ou(sorteios) } } },
+    icSteps: { $: { where: { owner: ou(passosDe) } } },
   });
   const sobras = {
     usuarios: r.$users.length,
@@ -210,6 +228,7 @@ async function conferirLimpeza(
     participantes: r.participantes.length,
     pares: r.pares.length,
     pedidos: r.pedidosExclusao.length,
+    passos: r.icSteps.length,
   };
   passo(`sobras: ${JSON.stringify(sobras)}`);
   confere(Object.values(sobras).every((n) => n === 0), "nada sobrou depois da limpeza");
@@ -357,7 +376,7 @@ async function main(): Promise<void> {
     }
     passo(`2. ${participantes.length} participantes entraram pelo código`);
 
-    // 3 e 4. o organizador pede o sorteio e espera `done` (o worker da v2 é quem processa)
+    // 3 e 4. o organizador pede o sorteio e espera `done` (o worker da V3 é quem processa)
     const s1 = await enviarEEsperar(org!, "sorteio", { grupo: grupoId, rodada: 1 });
     sorteios.push(s1.id);
     confere(s1.status === "done", `sorteio concluído em até ${PRAZO_MS / 1000}s (status: ${s1.status})`);
@@ -405,8 +424,9 @@ async function main(): Promise<void> {
   // 11. apaga tudo, passe ou falhe
   try {
     if (grupoId) gruposCriados.push(grupoId);
-    await limpar(gruposCriados, pedidos);
-    await conferirLimpeza(gruposCriados, sorteios, reaberturas, participantes, pedidos);
+    const passosDe = donos(sorteios, reaberturas, pedidos);
+    await limpar(gruposCriados, pedidos, passosDe);
+    await conferirLimpeza(gruposCriados, sorteios, reaberturas, participantes, pedidos, passosDe);
     passo("11. limpeza conferida");
   } catch (e) {
     falha ??= e;
