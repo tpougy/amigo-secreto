@@ -1,5 +1,7 @@
 # `instant-commands`: gancho `onFailure` (design)
 
+> **SUPERADO (V1).** Gancho `onFailure` da V1. A V1 foi superada pela **V3** (motor próprio), que tem o próprio `onFailure`/`afterFailure`: [`2026-11-28-instant-commands-wrapper-motor-design.md`](2026-11-28-instant-commands-wrapper-motor-design.md). Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 **Data:** 2026-11-25 · **Status:** implementado. Origem: avaliação da migração do amigo-secreto ([`docs/ideias/migracao-instant-commands.md`](../../ideias/migracao-instant-commands.md)). Complementa a especificação principal ([`2026-11-25-instant-commands-design.md`](2026-11-25-instant-commands-design.md)), seção "Como o command termina".
 
 ## Intenção

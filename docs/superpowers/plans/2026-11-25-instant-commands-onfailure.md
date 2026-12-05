@@ -1,5 +1,7 @@
 # `instant-commands`: gancho `onFailure` — Implementation Plan
 
+> **SUPERADO (V1).** Plano do `onFailure` da V1, superada pela **V3** (motor próprio). Registro histórico; não execute. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Adicionar a `defineHandler` a opção `onFailure`, que acrescenta trechos de transação à mesma transação em que a biblioteca grava `failed`, em todos os caminhos de falha.

@@ -19,6 +19,21 @@ Os `docs/superpowers/specs` e `plans` são registros datados e podem citar camin
 | `docs/` | Esta pasta, `ideias.md`, handoff do Google, spikes e `superpowers/` (specs e planos) | Documentação |
 | `wrangler.jsonc` (raiz) | Config do Worker do front; o Workers Builds usa a raiz | Quase nunca |
 
+## Versões do instant-commands: V1 e V2 superadas, V3 em vigor
+
+Vale só a **V3**. Qualquer documento que proponha a V1, a V2, o modo webhook ou a escolha do modo de aviso (`trigger`) é registro histórico. Não implemente a partir dele.
+
+| Versão | O que era | Documentos | Situação |
+|---|---|---|---|
+| **V1** | Runner sobre o OpenWorkflow (SQLite). O worker era avisado de commands novos por um modo configurável: **webhook** do Instant (o padrão do design) ou **assinatura** (`trigger: { type: "subscription" }`, o modo que foi a produção em 2026-11-25) | spec e plano `2026-11-25-instant-commands*`, `2026-11-25-migracao-instant-commands*`, `docs/ideias/instant-openworkflow.md`, `docs/ideias/migracao-instant-commands.md`, `docs/runbooks/corte-instant-commands.md` | **Superada.** Saiu de produção em 2026-11-28 e o código foi removido |
+| **V2** | API "à la Convex" ainda sobre o OpenWorkflow, com o modo de aviso escolhido por `IC_TRIGGER` / `WEBHOOK_URL` (assinatura ou webhook) | spec `2026-11-27-instant-commands-v2-design.md` | **Superada** antes de ser implementada |
+| **Webhook** | Proposta de cada worker receber um POST assinado do Instant por command criado, com domínio, proxy e regra de nginx por projeto | `docs/propostas/plataforma-workflows-webhook.md`, `docs/spikes/hairpin-webhook.md` | **Superada.** O spike e o e2e funcionaram, mas o modo nunca foi a produção e não existe na V3 |
+| **V3** | Wrapper dos SDKs do Instant + **motor durável próprio**, com estado no Instant (`icSteps`, `icRuns`, `icSchedules`, `icWorker`). Sem OpenWorkflow, sem webhook e sem opção de `trigger` | spec `2026-11-28-instant-commands-wrapper-motor-design.md`, planos `2026-11-28-instant-commands-motor.md` e `2026-11-28-migracao-instant-commands-motor.md`, `docs/runbooks/corte-instant-commands-motor.md`, `docs/propostas/instant-commands-repo-proprio-npm.md` | **Em vigor.** Em produção desde 2026-11-28; publicada no npm como `instant-commands@0.1.0` |
+
+Na V3, descobrir trabalho novo é assunto interno do motor, não uma escolha do app: ele consulta o Instant ao subir, mantém uma assinatura dos `pending`, faz uma consulta periódica (pega agendados, backoffs e o que a assinatura perder) e reassina de tempos em tempos. Não há endereço HTTP do worker, `WEBHOOK_URL` nem `IC_TRIGGER`.
+
+**Nomenclatura nos registros antigos:** os documentos e o código escritos durante a construção do motor (2026-11-28) chamam a V3 de "v2" (por exemplo, o app de teste `instant-commands-teste-v2`, a pasta `testes/v2/` e o prefixo `IC2_`). Esses nomes de recurso ficaram como estão; no texto, "v2 do motor" = V3.
+
 ## Fluxos do dia a dia
 
 Tudo a partir da raiz. O `.env` fica só na raiz (modelo em `.env.example`).

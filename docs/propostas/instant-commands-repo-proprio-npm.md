@@ -8,7 +8,7 @@ ponto de partida; o código-fonte de verdade está em `pacotes/instant-commands/
 
 ## 1. Objetivo
 
-A biblioteca `instant-commands` chegou a uma versão estável (v2, "motor próprio") que cobre tudo o que o
+A biblioteca `instant-commands` chegou a uma versão estável (V3, "motor próprio"; a V1 e a V2 foram superadas) que cobre tudo o que o
 amigo-secreto precisa e já roda em produção desde 2026-11-28. Queremos:
 
 1. **Tirá-la do monorepo** do amigo-secreto para um **repositório próprio** no GitHub (`tpougy/instant-commands`,
@@ -39,8 +39,8 @@ empacotamento, repositório e distribuição. Qualquer mudança de API deve ser 
 
 ### 3.1 O que ela faz
 
-Comandos duráveis sobre o Instant: o cliente cria uma linha `pending` (o *command*), um worker a pega
-por assinatura, executa o handler como workflow durável (passos memoizados, retry com backoff,
+Comandos duráveis sobre o Instant: o cliente cria uma linha `pending` (o *command*), o motor do worker a
+descobre sozinho (assinatura dos `pending` + consulta periódica; sem webhook), executa o handler como workflow durável (passos memoizados, retry com backoff,
 exactly-once nas escritas via guarda única em `icSteps`), e grava o desfecho na mesma linha, que o front
 acompanha em tempo real. Inclui crons, agendamento/cancelamento, locks via regras, `unique`, rate limit,
 limpeza de histórico embutida (`ic-history-cleanup`) e utilitários de teste. Todo o estado do motor
@@ -105,9 +105,9 @@ pública e já está escrito para isso).
 
 ### 3.5 Documentação de design (histórico, neste repo)
 
-- `docs/superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md`: design da v2 (atual). O README aponta para ele.
-- `docs/superpowers/specs/2026-11-27-instant-commands-v2-design.md`, `2026-11-25-instant-commands-design.md`
-  (v1, removida), `2026-11-25-instant-commands-onfailure-design.md` e planos em `docs/superpowers/plans/`.
+- `docs/superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md`: design da V3 (atual). O README aponta para ele.
+- `docs/superpowers/specs/2026-11-27-instant-commands-v2-design.md` (V2, superada, nunca implementada),
+  `2026-11-25-instant-commands-design.md` (V1 com webhook/assinatura, superada e removida), `2026-11-25-instant-commands-onfailure-design.md` e planos em `docs/superpowers/plans/`.
 - Runbooks do corte (`docs/runbooks/corte-instant-commands*.md`) e `docs/ideias/migracao-instant-commands.md`
   são do amigo-secreto (adoção da lib), não da lib: ficam aqui.
 

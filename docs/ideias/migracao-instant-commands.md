@@ -1,6 +1,8 @@
 # Migrar o amigo-secreto para o `instant-commands`: plano revisado
 
-**Data:** 2026-11-25 · **Status:** em produção desde 2026-11-25 (corte pelo roteiro `docs/runbooks/corte-instant-commands.md`, e2e OK; merge na `main` em `68af0ad`). Texto abaixo: plano revisado depois do gancho `onFailure` (na `main` até `6a0c6f0`). Depois da consulta de produção (nada a converter), o próximo passo é o design da migração completa, em corte único.
+> **SUPERADO (V1).** Plano da migração para a V1 (modo `subscription` primeiro, webhook depois). A V1 saiu de produção em 2026-11-28, trocada pela **V3** (motor próprio), e o passo do webhook foi abandonado. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
+**Data:** 2026-11-25 · **Status:** V1, **superada pela V3** em 2026-11-28 (o passo do webhook não aconteceu). Antes: em produção desde 2026-11-25 (corte pelo roteiro `docs/runbooks/corte-instant-commands.md`, e2e OK; merge na `main` em `68af0ad`). Texto abaixo: plano revisado depois do gancho `onFailure` (na `main` até `6a0c6f0`). Depois da consulta de produção (nada a converter), o próximo passo é o design da migração completa, em corte único.
 
 ## Onde estamos
 

@@ -1,6 +1,8 @@
 # `instant-commands`: API de commands duráveis sobre o Instant (design)
 
-**Data:** 2026-11-25 · **Status:** implementado em `pacotes/instant-commands` (ver "Status da implementação e desvios", no fim); API aprovada (Thomaz). Origem: [`docs/ideias/instant-openworkflow.md`](../../ideias/instant-openworkflow.md), que traz a motivação e a pesquisa de projetos parecidos.
+> **SUPERADO (V1).** Este design é a V1 da `instant-commands` (runner sobre o OpenWorkflow, avisado por **webhook** ou por **assinatura**). A V1, o modo webhook e a escolha do modo de aviso (`trigger`) foram superados pela **V3** (motor próprio, estado no Instant): [`2026-11-28-instant-commands-wrapper-motor-design.md`](2026-11-28-instant-commands-wrapper-motor-design.md). Não implemente a partir deste texto. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
+**Data:** 2026-11-25 · **Status:** V1, **superada pela V3** (motor próprio) e removida em 2026-11-28. Antes: implementado em `pacotes/instant-commands` (ver "Status da implementação e desvios", no fim); API aprovada (Thomaz). Origem: [`docs/ideias/instant-openworkflow.md`](../../ideias/instant-openworkflow.md), que traz a motivação e a pesquisa de projetos parecidos.
 
 ## Intenção
 

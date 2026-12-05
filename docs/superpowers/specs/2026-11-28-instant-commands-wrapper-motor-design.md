@@ -1,6 +1,6 @@
-# instant-commands: wrapper dos SDKs do Instant + motor durável próprio
+# instant-commands V3: wrapper dos SDKs do Instant + motor durável próprio
 
-**Data:** 2026-11-28 (revisão 2, depois da revisão adversarial e do teste de existência) · **Status:** design, aguardando aprovação · **Pacote:** `pacotes/instant-commands` (mesmo pacote, nova API) · **Primeiro consumidor:** amigo-secreto · **Substitui:** `2026-11-27-instant-commands-v2-design.md`
+**Data:** 2026-11-28 (revisão 2, depois da revisão adversarial e do teste de existência) · **Status:** **V3, em vigor**: implementada e em produção desde 2026-11-28 (runbook `docs/runbooks/corte-instant-commands-motor.md`), publicada no npm como `instant-commands@0.1.0`. Supera a V1 (`2026-11-25-instant-commands-design.md`), a V2 e o modo webhook. Registro das versões: `docs/README.md` · **Pacote:** `pacotes/instant-commands` (mesmo pacote, nova API) · **Primeiro consumidor:** amigo-secreto · **Substitui:** a V2 (`2026-11-27-instant-commands-v2-design.md`) e a V1 (`2026-11-25-instant-commands-design.md`)
 
 ## Intenção
 
@@ -303,6 +303,7 @@ O que não fica protegido:
 #### 5.3 Ciclo de vida
 
 1. **Descobrir trabalho:**
+   - Não há webhook nem modo de aviso configurável (o `trigger` da V1 e o `IC_TRIGGER`/`WEBHOOK_URL` da V2 foram superados). A descoberta é interna do motor.
    - O `startWorker` assina, por entidade de command, **só os `pending`**.
    - Commands `scheduled` e execuções com `availableAt` futuro (sleep, backoff) são achados por **consulta periódica** (a cada 30 s), ordenada por `availableAt`, que alimenta timers em memória. Os timers têm teto de espera, como o `MAX_TIMER_DELAY_MS` do OpenWorkflow.
    - **Reassinatura periódica** como rede de segurança, copiada do `resubscribeEveryMs` da v1.

@@ -2,7 +2,7 @@
 
 > **ATENÇÃO: este roteiro mexe na PRODUÇÃO** (Postgres do Instant, schema e regras do app Instant de produção, `amigo-worker`, `amigo-mcp`, o front, Cloudflare e o Dokku da VPS). **Só execute com o "ok do Thomaz" explícito, passo a passo.** Quem implementou a migração não executa nada daqui por conta própria. Cada passo abaixo termina com uma verificação; só avance com ela batendo.
 
-Origem: [`docs/superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md`](../superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md) e o plano [`docs/superpowers/plans/2026-11-28-migracao-instant-commands-motor.md`](../superpowers/plans/2026-11-28-migracao-instant-commands-motor.md). Código na branch `feat/instant-commands-motor`. É o segundo corte: o primeiro (`corte-instant-commands.md`) levou o app para o `instant-commands` v1 com o OpenWorkflow; este troca o OpenWorkflow pelo motor próprio (estado durável no Instant, entidades `icSteps`/`icRuns`/`icSchedules`/`icWorker`).
+Origem: [`docs/superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md`](../superpowers/specs/2026-11-28-instant-commands-wrapper-motor-design.md) e o plano [`docs/superpowers/plans/2026-11-28-migracao-instant-commands-motor.md`](../superpowers/plans/2026-11-28-migracao-instant-commands-motor.md). Código na branch `feat/instant-commands-motor`. É o segundo corte: o primeiro (`corte-instant-commands.md`) levou o app para a V1 da `instant-commands` (OpenWorkflow, aviso por assinatura), hoje superada; este leva para a **V3**, o motor próprio (estado durável no Instant, entidades `icSteps`/`icRuns`/`icSchedules`/`icWorker`).
 
 **Ordem do merge (importante):** um push na `main` dispara o Cloudflare Workers Builds, que publica `app/` na hora (`infra/front.sh:2-3`). Por isso **todos os passos até o e2e e a conferência manual rodam do `HEAD` da branch** (`infra/dokku/deploy.sh` empurra o `HEAD` local; `infra/front.sh` builda `app/` localmente e publica com o `wrangler`), e o merge/push da `main` só acontece no passo 10, **depois** de tudo verificado.
 
@@ -259,8 +259,8 @@ infra/front.sh
 
 - O `OW_DB` foi removido da configuração no passo 4: o worker antigo precisa dele. Antes do deploy do rollback: `ssh vps-mercurio dokku config:set --no-restart amigo-worker OW_DB=<caminho anterior do ow.db, ex.: /data/ow.db>` (confira o valor no `docker inspect`/histórico do runbook de 2026-11-25 e na seção "Execução" abaixo, onde ele deve ter sido anotado antes do `unset`). **Anote o valor antes de dar o `config:unset` no passo 4.**
 - O `checks:disable` pode ficar.
-- **As regras do Instant ficam como estão** (as da v2): as travas de sorteio/reabertura em participantes, restrições e status do grupo, e o bloco `$streams` que nega tudo ao cliente. O front antigo lê a fase do sorteio por stream, mas tem fallback pelo `status`: com o `$streams` negado ele só deixa de mostrar a fase.
-- **Não** rode `infra/instant/instant-push.sh prod --yes` (nem a CLI com `--yes`) a partir do commit antigo: o push aplica o schema e as regras do arquivo inteiros, então apagaria os atributos e as entidades da v2 (`icSteps`, `icRuns`, `icSchedules`, `icWorker`, `availableAt`, `errorCode`...) com os dados deles e trocaria as regras pelas antigas. O rollback não mexe no Instant.
+- **As regras do Instant ficam como estão** (as da V3): as travas de sorteio/reabertura em participantes, restrições e status do grupo, e o bloco `$streams` que nega tudo ao cliente. O front antigo lê a fase do sorteio por stream, mas tem fallback pelo `status`: com o `$streams` negado ele só deixa de mostrar a fase.
+- **Não** rode `infra/instant/instant-push.sh prod --yes` (nem a CLI com `--yes`) a partir do commit antigo: o push aplica o schema e as regras do arquivo inteiros, então apagaria os atributos e as entidades da V3 (`icSteps`, `icRuns`, `icSchedules`, `icWorker`, `availableAt`, `errorCode`...) com os dados deles e trocaria as regras pelas antigas. O rollback não mexe no Instant.
 - Command criado depois do corte e ainda `pending`/`running` pode não ser reconhecido pelo worker antigo; confira com a contagem do passo 2 e decida com o Thomaz.
 - O próximo push na `main` republica o que estiver na `main` (Workers Builds). Se o merge do passo 10 já foi feito, o front novo volta por cima do rollback: reverta a `main` (ou pause o Workers Builds) antes de qualquer push.
 - Se for preciso, restaure o backup do passo 1 pelo runbook de backup do repositório da VPS.
@@ -289,7 +289,7 @@ infra/front.sh
 (Só contagens e status. Correções pós-corte da branch `fix/pos-corte-motor`, publicadas por um agente com autorização explícita do Thomaz até o merge; horários em UTC.)
 
 - Commit publicado: `c662a34` (rollback do worker: `4d64ef7`, a `main` do corte).
-- Pré-checagem (contagens antes): `sorteios` total 1 (`done` 1), `reaberturas` 0, `pedidosExclusao` 0; nenhum `pending`/`running` (sem execução da v2 antiga a retomar com os nomes de passo novos da `exclusao-conta`).
+- Pré-checagem (contagens antes): `sorteios` total 1 (`done` 1), `reaberturas` 0, `pedidosExclusao` 0; nenhum `pending`/`running` (sem execução da V3 antiga a retomar com os nomes de passo novos da `exclusao-conta`).
 - Push do Instant: push 1 com "No schema changes to apply!" e "Permissions updated!" (a negação explícita de `$streams`); push 2 com "No schema changes to apply!" e "No perms changes to apply!".
 - `provisionar.sh`: 1 mudança (`config:set NODE_ENV` em `amigo-worker`); o resto `ok`.
 - Worker: deploy ok (~03:15), `Running: true`, container com `GIT_REV=c662a34` e `NODE_ENV=production`; log `ic.worker.started` com `entities: 3`, `crons: 3`, zero linhas de erro.

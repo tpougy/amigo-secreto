@@ -1,5 +1,7 @@
 # Amigo Secreto — Design do piloto
 
+> **Arquitetura do worker superada.** A campainha por `subscribeQuery` + OpenWorkflow descrita aqui virou a V1 da `instant-commands` e depois foi superada pela **V3** (motor próprio, estado no Instant, sem OpenWorkflow e sem webhook), em produção desde 2026-11-28. Registro das versões: `docs/README.md`, seção "Versões do instant-commands". O resto deste design (produto, stack do front, decisões) segue valendo.
+
 **Data:** 2026-11-20 · **Status:** aprovado (Thomaz, 2026-11-20)
 **Fonte de produto:** `discussion/ideias.md` (v2). Este documento **não repete** o produto (fluxos, telas, modelo de dados, permissões, testes): ele fixa a arquitetura, as decisões de stack e os ajustes ao `ideias.md`. Onde os dois divergirem, vale este.
 

@@ -1,4 +1,4 @@
-// Handler `exclusao-conta` (v2): `testCommand` contra o app de TESTE e `runCommand` (motor real,
+// Handler `exclusao-conta` (V3): `testCommand` contra o app de TESTE e `runCommand` (motor real,
 // MemoryStore, relógio simulado). Sem worker do mesmo app no ar; cada teste confere só os
 // próprios ids.
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";

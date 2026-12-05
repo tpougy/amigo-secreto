@@ -1,4 +1,4 @@
-// Os crons do worker (instant-commands v2). Cada execução é uma linha de `icRuns`; os passos
+// Os crons do worker (instant-commands V3, motor próprio). Cada execução é uma linha de `icRuns`; os passos
 // concluídos ficam em `icSteps`.
 // A limpeza do histórico do motor (`icRuns`/`icSteps`) é o cron embutido `ic-history-cleanup` da
 // biblioteca, registrado por `startWorker` (ver worker/main.ts).

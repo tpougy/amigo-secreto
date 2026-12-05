@@ -1,5 +1,7 @@
 # Migração do amigo-secreto para o `instant-commands` — Implementation Plan
 
+> **SUPERADO (V1).** Plano da migração para a V1 (runner em modo `subscription`). A V1 foi trocada pela **V3** (motor próprio) em 2026-11-28: plano `2026-11-28-migracao-instant-commands-motor.md`. Registro histórico; não execute. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Trocar a campainha própria do worker pela biblioteca `instant-commands` nos três pedidos (sortear, reabrir grupo, apagar conta), com schema e regras gerados, app/MCP/e2e no vocabulário novo, pronto para um corte único em produção.

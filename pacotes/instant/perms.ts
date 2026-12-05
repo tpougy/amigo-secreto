@@ -193,7 +193,7 @@ const rules = {
       // restrição órfã (ignorada pelo sorteio), sem precisar de permissão sobre ela. Sem trava: o
       // grupo apagado apaga as restrições em cascata (ver `participantes.delete`). Tirar uma
       // restrição durante o sorteio não a tira desse sorteio se o passo `carregar` já a leu (a
-      // leitura é memoizada, também numa reexecução); vale a partir do próximo sorteio. Como na v1.
+      // leitura é memoizada, também numa reexecução); vale a partir do próximo sorteio. Como na V1.
       delete: "ehOrganizador",
       // Links só na criação; para mudar, apaga-se a restrição e cria-se outra.
       link: {
@@ -252,7 +252,7 @@ const rules = {
   },
 } satisfies InstantRules<AppSchema>;
 
-// `$streams` (Instant Streams): o app não usa mais streams (a fase do sorteio saiu com a v1). Sem
+// `$streams` (Instant Streams): o app não usa mais streams (a fase do sorteio saiu com a V1). Sem
 // regra o servidor já nega ao cliente (testado em permissoes.streams.test.ts), mas a negação fica
 // explícita. É entidade de sistema fora do schema do app, então fica fora do `satisfies`.
 const regrasStreams = {

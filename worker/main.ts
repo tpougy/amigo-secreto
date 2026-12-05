@@ -1,4 +1,4 @@
-// Processo principal do worker: o motor da instant-commands v2 (commands por assinatura do Instant,
+// Processo principal do worker: o motor da instant-commands V3 (motor próprio; descobre os commands sozinho, sem webhook;
 // estado durável no próprio Instant) com os três handlers e os crons (dois do app e o `ic-history-cleanup` embutido).
 // Env: SORTEIO_SEGREDO, INSTANT_APP_ID, INSTANT_ADMIN_TOKEN, INSTANT_API_URI. Em produção,
 // NODE_ENV=production (fora dela o motor reexecuta cada `run` duas vezes, para checar determinismo).

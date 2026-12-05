@@ -1,5 +1,7 @@
 # Roteiro do corte para o `instant-commands`
 
+> **SUPERADO (V1).** Roteiro do corte para a V1, executado em 2026-11-25. A V1 foi trocada pela **V3** (motor próprio) pelo roteiro `docs/runbooks/corte-instant-commands-motor.md`. Não execute este roteiro. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 > **ATENÇÃO: este roteiro mexe na PRODUÇÃO** (schema e regras do Instant, `amigo-worker`, `amigo-mcp` e o front). **Só execute com o "pode seguir" explícito do Thomaz**, passo a passo. Quem implementou a migração não executa nada daqui por conta própria.
 
 Origem: seção "Corte" de [`docs/superpowers/specs/2026-11-25-migracao-instant-commands-design.md`](../superpowers/specs/2026-11-25-migracao-instant-commands-design.md). Código na branch `feat/migracao-instant-commands`. Os comandos partem da raiz do repositório, **na branch `feat/migracao-instant-commands`, ainda não integrada à `main`**, com o `HEAD` que vai para produção.

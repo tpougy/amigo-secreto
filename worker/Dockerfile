@@ -1,4 +1,4 @@
-# amigo-worker: motor da instant-commands (pacote do npm; commands por assinatura do Instant, estado no Instant).
+# amigo-worker: motor da instant-commands V3 (pacote do npm; motor próprio com estado no Instant, sem webhook).
 # Contexto de build: raiz do repositório (dokku builder-dockerfile:set amigo-worker dockerfile-path worker/Dockerfile).
 FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18
 WORKDIR /app

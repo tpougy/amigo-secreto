@@ -1,5 +1,7 @@
 # `instant-commands`: evento `command.failed` — Implementation Plan
 
+> **SUPERADO (V1).** Plano de um evento do runner da V1, superada pela **V3** (motor próprio). Registro histórico; não execute. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Emitir `{ type: "command.failed", command, commandId, error }` no máximo uma vez por command, só quando ele termina `failed` de fato, para que o app reaja à falha sem confundir com os diagnósticos de `run.failed`.

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 HOST=vps-mercurio
 NOVO=~/pessoal/vps/bin/instant-new-app
 
-# Os apps `instant-commands-teste` (v1) e `instant-commands-teste-v2` continuam na VPS, mas saíram da
+# Os apps `instant-commands-teste` (V1, superada) e `instant-commands-teste-v2` (da V3, apesar do nome) continuam na VPS, mas saíram da
 # lista: o segundo é dos testes de integração do repo github.com/tpougy/instant-commands, que o gerencia.
 for nome in amigo-secreto amigo-secreto-teste amigo-secreto-dev; do
   if ! ssh "$HOST" test -e "/root/instant-apps/$nome.env"; then

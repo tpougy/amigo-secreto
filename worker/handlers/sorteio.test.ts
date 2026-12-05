@@ -1,4 +1,4 @@
-// Handler `sorteio` (v2): `testCommand` contra o app de TESTE (o pedido passa pelas regras como o
+// Handler `sorteio` (V3): `testCommand` contra o app de TESTE (o pedido passa pelas regras como o
 // organizador, o motor roda o handler no processo) e `runCommand` (motor real, MemoryStore).
 // Sem worker do mesmo app no ar durante os testes; cada teste confere só os próprios ids.
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";

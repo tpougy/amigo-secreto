@@ -1,5 +1,7 @@
 # Spike: hairpin de webhook do Instant na VPS
 
+> **SUPERADO.** O spike provou que o webhook do Instant chega ao worker na VPS, mas o modo webhook da `instant-commands` (V1 e V2) foi abandonado e não existe na **V3** (motor próprio, em produção). Fica como registro técnico do comportamento do webhook no instantdb-rust. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
 Data: 2026-11-25. App usado: `amigo-secreto-teste` (entidade `grupos`), webhook para `https://ic-eco.app.tpou.gy/ic/hook` (app Dokku descartável `ic-eco`, já destruído).
 
 ## Resultado

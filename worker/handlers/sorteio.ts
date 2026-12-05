@@ -1,4 +1,4 @@
-// Handler `sorteio` (instant-commands v2): do sorteio pedido pelo organizador aos pares gravados.
+// Handler `sorteio` (instant-commands V3): do sorteio pedido pelo organizador aos pares gravados.
 // O motor só chama o handler com o pedido aberto e grava `running`/`failed`/`done` na própria
 // linha. As saídas dos passos (gravadas em `icSteps`) têm só ids e números: os pares (quem tira
 // quem) nunca saem de `gravarPares`, que os calcula e os grava no mesmo `s.done`. O sorteio é

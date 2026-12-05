@@ -1,4 +1,4 @@
-// E2E contra o app Instant servido por um worker da instant-commands v2: PRODUÇÃO (padrão, o
+// E2E contra o app Instant servido por um worker da instant-commands V3: PRODUÇÃO (padrão, o
 // `amigo-worker` no Dokku) ou DEV (`--alvo dev`, com um worker local, ex.: `bun run dev`).
 // Uso (da raiz, com as credenciais carregadas): bun scripts/e2e-producao.ts [--alvo dev|producao]
 // Sai com 0 se tudo passar. Imprime só contagens e status, nunca dados pessoais.

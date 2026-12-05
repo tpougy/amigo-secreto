@@ -1,4 +1,4 @@
-// Handler `reabertura` (instant-commands v2): da reabertura pedida pelo organizador ao grupo
+// Handler `reabertura` (instant-commands V3): da reabertura pedida pelo organizador ao grupo
 // aberto de novo. O organizador não enxerga os pares (regra), então não consegue apagá-los: ele
 // cria uma `reaberturas` e o worker, como admin, desfaz o sorteio. Saídas de passo: só ids.
 // `reaberturas.error` é visível aos membros: só as mensagens do `errors` da declaração.

@@ -1,6 +1,8 @@
 # Proposta: webhook por projeto na plataforma de workflows
 
-**Data:** 2026-11-25 · **Status:** texto proposto para `~/pessoal/vps/docs/plataforma-workflows.md`. Não foi aplicado no repositório da VPS; quem decide é o Thomaz. Origem: a biblioteca `instant-commands` (`pacotes/instant-commands`, spec em `docs/superpowers/specs/2026-11-25-instant-commands-design.md`).
+> **SUPERADA.** A proposta de avisar o worker por webhook (V1 e V2 da `instant-commands`) foi abandonada. O modo webhook nunca foi a produção, e a **V3** (motor próprio, em produção desde 2026-11-28) não tem webhook: o worker não expõe HTTP, não precisa de domínio, proxy nem regra de nginx, e não usa `WEBHOOK_URL`. Este texto não deve ser aplicado no repositório da VPS. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
+**Data:** 2026-11-25 · **Status:** **superada** (o modo webhook não existe na V3). Era um texto proposto para `~/pessoal/vps/docs/plataforma-workflows.md`; não foi aplicado no repositório da VPS e não deve ser. Origem: a biblioteca `instant-commands` (`pacotes/instant-commands`, spec em `docs/superpowers/specs/2026-11-25-instant-commands-design.md`).
 
 ## Padrão: aviso por webhook
 

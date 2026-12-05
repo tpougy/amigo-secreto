@@ -15,8 +15,8 @@ HOST=vps-mercurio
 ssh "$HOST" 'bash -s' <<'REMOTO'
 set -euo pipefail
 
-# Volume do SQLite do OpenWorkflow (worker v1). O worker v2 não o usa (estado no Instant), mas ele
-# fica montado até 30 dias depois do corte para a v2 (corte feito em 2026-11-28 → desmontar a
+# Volume do SQLite do OpenWorkflow (worker V1, superada). O worker V3 não o usa (estado no Instant), mas ele
+# fica montado até 30 dias depois do corte para a V3 (corte feito em 2026-11-28 → desmontar a
 # partir de 2026-12-28), como cópia de segurança do histórico. Para desmontar: apague a linha
 # abaixo (o script deixa de criar e de montar o volume; ele não desmonta sozinho) e rode o
 # `storage:unmount` do runbook (docs/runbooks/corte-instant-commands-motor.md, passo 11).

@@ -1,4 +1,6 @@
-# instant-commands v2 (wrapper + motor próprio): plano de implementação
+# instant-commands V3 (wrapper + motor próprio): plano de implementação
+
+> **Nomenclatura:** este plano chama o motor próprio de "v2"; no registro oficial ele é a **V3** (a V2 é a spec de 2026-11-27, superada). Nomes de recurso como `instant-commands-teste-v2`, `testes/v2/` e `IC2_` ficaram assim. Executado; em produção desde 2026-11-28. Registro das versões: `docs/README.md`.
 
 > **Para agentes:** SUB-SKILL OBRIGATÓRIA: use superpowers:subagent-driven-development (recomendado) ou superpowers:executing-plans para implementar este plano tarefa por tarefa. Os passos usam checkbox (`- [ ]`).
 

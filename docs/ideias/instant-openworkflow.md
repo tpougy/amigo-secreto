@@ -1,6 +1,8 @@
 # Ideia: `instant-openworkflow`, uma biblioteca de pedidos duráveis para o Instant
 
-**Data:** 2026-11-25 · **Status:** virou o pacote `instant-commands` (design em [`docs/superpowers/specs/2026-11-25-instant-commands-design.md`](../superpowers/specs/2026-11-25-instant-commands-design.md), código e README em [`pacotes/instant-commands`](../../pacotes/instant-commands)). O texto abaixo é o registro da ideia original. O amigo-secreto e o Pluto continuam com o arranjo atual (campainha + OpenWorkflow).
+> **SUPERADO.** Ideia que originou a V1 da `instant-commands` (OpenWorkflow + "campainha" por assinatura, com variante por webhook). A V1, a V2 e o webhook foram superados pela **V3** (motor próprio, estado no Instant, sem OpenWorkflow). Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
+**Data:** 2026-11-25 · **Status:** virou o pacote `instant-commands` (design em [`docs/superpowers/specs/2026-11-25-instant-commands-design.md`](../superpowers/specs/2026-11-25-instant-commands-design.md), código e README em [`pacotes/instant-commands`](../../pacotes/instant-commands)). O texto abaixo é o registro da ideia original. A campainha, o OpenWorkflow e a variante por webhook descritos aqui foram superados pela V3 (motor próprio).
 
 ## Por que existe a lacuna
 

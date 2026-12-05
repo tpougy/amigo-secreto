@@ -1,4 +1,6 @@
-# Migração do amigo-secreto para a instant-commands v2: plano de implementação
+# Migração do amigo-secreto para a instant-commands V3: plano de implementação
+
+> **Nomenclatura:** este plano chama o motor próprio de "v2"; no registro oficial ele é a **V3** (a V2 é a spec de 2026-11-27, superada). Executado; corte em 2026-11-28. Registro das versões: `docs/README.md`.
 
 > **Para agentes:** SUB-SKILL OBRIGATÓRIA: use superpowers:subagent-driven-development (recomendado) ou superpowers:executing-plans para implementar este plano tarefa por tarefa. Os passos usam checkbox (`- [ ]`).
 

@@ -1,4 +1,4 @@
-// Handler `exclusao-conta` (instant-commands v2): do pedido criado pela pessoa em /conta à conta
+// Handler `exclusao-conta` (instant-commands V3): do pedido criado pela pessoa em /conta à conta
 // apagada. O cliente não pode apagar `$users` (regra "false"), então o worker, como admin,
 // executa o plano de `planoApagarConta` (@amigo/dominio), em fatias de até 450 operações. O usuário é apagado no último passo,
 // antes do `done`: se esse passo esgotar as tentativas, o pedido fica `failed` e o reprocessamento

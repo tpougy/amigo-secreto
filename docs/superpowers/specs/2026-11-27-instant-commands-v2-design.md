@@ -1,6 +1,8 @@
-# instant-commands v2: experiência de desenvolvimento "à la Convex"
+# instant-commands V2 (superada): experiência de desenvolvimento "à la Convex"
 
-**Data:** 2026-11-27 · **Status:** superado por `2026-11-28-instant-commands-wrapper-motor-design.md` (não implementar) · **Pacote:** `pacotes/instant-commands` · **Primeiro consumidor:** amigo-secreto
+> **SUPERADO (V2), nunca implementado.** Esta V2 continuava sobre o OpenWorkflow e escolhia o modo de aviso por `IC_TRIGGER` / `WEBHOOK_URL` (assinatura ou webhook). A V2, o modo webhook e essa escolha foram superados pela **V3** (motor próprio, estado no Instant): [`2026-11-28-instant-commands-wrapper-motor-design.md`](2026-11-28-instant-commands-wrapper-motor-design.md). Não implemente a partir deste texto. Registro oficial das versões: `docs/README.md`, seção "Versões do instant-commands".
+
+**Data:** 2026-11-27 · **Status:** V2, **superada pela V3** (`2026-11-28-instant-commands-wrapper-motor-design.md`); nunca implementada, não implementar · **Pacote:** `pacotes/instant-commands` · **Primeiro consumidor:** amigo-secreto
 
 ## Intenção
 

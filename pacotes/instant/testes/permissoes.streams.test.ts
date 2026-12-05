@@ -1,4 +1,4 @@
-// `$streams` (Instant Streams): o app não usa mais streams (a fase do sorteio saiu com a v1), e a
+// `$streams` (Instant Streams): o app não usa mais streams (a fase do sorteio saiu com a V1), e a
 // regra em perms.ts nega tudo ao cliente. Roda contra o app de TESTE (amigo-secreto-teste).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { init } from "@instantdb/admin";
