@@ -1,21 +1,18 @@
 <script lang="ts">
-	// "Você tirou": o par do usuário na rodada atual, com as respostas do perfil de quem ele tirou.
-	// Na primeira vez da rodada o par vem embrulhado: a pessoa toca para revelar, e só então
+	// "Você tirou": um cartão pequeno no topo do grupo que não mostra o par. Tocar nele abre um
+	// modal com o nome e as respostas do perfil de quem a pessoa tirou; ela fecha quando terminar de
+	// ler. Assim ninguém ao lado lê o nome só porque a pessoa abriu o app, e um perfil longo não
+	// estica a página. O modal fecha sozinho quando a aba vai para segundo plano.
+	// Na primeira vez da rodada o cartão vem como "revelar" e o modal abre com confete; ao abrir
 	// gravamos `viuParNaRodada = rodadaAtual` (é isso que o refazer conta como "já viu").
-	// Depois de revelado, o par fica numa carta virada de costas: o nome e o perfil só aparecem
-	// enquanto a pessoa segura a carta (mouse, toque ou Espaço/Enter), para ninguém ao lado ler a
-	// tela ao abrir o app. "Manter aberta" deixa a carta virada para cima para ler o perfil com calma;
-	// a carta volta a fechar ao recarregar a página ou quando a aba fica em segundo plano.
-	// Logo após revelar pela primeira vez, a carta começa aberta (a pessoa acabou de pedir para ver).
 	import type { DefCampo } from '@amigo/dominio';
 	import { db } from '#lib/instant.js';
 	import { respostasVisiveis, type RespostaBruta } from '#lib/grupo/consultas.js';
 	import RespostasPerfil from '#lib/components/RespostasPerfil.svelte';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import GiftIcon from '@lucide/svelte/icons/gift';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
-	import HandIcon from '@lucide/svelte/icons/hand';
 	import EyeIcon from '@lucide/svelte/icons/eye';
-	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 
 	let {
 		meuParticipanteId,
@@ -33,98 +30,84 @@
 
 	const jaViu = $derived(viuParNaRodada === rodadaAtual);
 	let abriuAgora = $state(false);
-	const aberto = $derived(jaViu || abriuAgora);
+	const visto = $derived(jaViu || abriuAgora);
+	let modalAberto = $state(false);
+	// Confete só na revelação (primeira abertura da rodada nesta tela).
+	let comConfete = $state(false);
 	const respostas = $derived(respostasVisiveis(campos, receptor.respostas));
 
-	// Carta: `fixa` = "manter aberta"; `segurando` = enquanto o dedo/botão/tecla está pressionado.
-	let fixa = $state(false);
-	let segurando = $state(false);
-	const visivel = $derived(fixa || segurando);
-
-	function revelar() {
+	function abrir() {
+		comConfete = !visto;
 		abriuAgora = true;
-		fixa = true;
-	}
-	function soltar() {
-		segurando = false;
-	}
-	function pressionar(e: PointerEvent) {
-		if (e.button !== 0) return;
-		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		segurando = true;
-	}
-	function tecla(e: KeyboardEvent, baixo: boolean) {
-		if (e.key !== ' ' && e.key !== 'Enter') return;
-		e.preventDefault();
-		segurando = baixo;
+		modalAberto = true;
 	}
 
-	// Ao sair da aba (trocar de app, bloquear a tela), a carta fecha.
-	$effect(() => {
-		const aoMudar = () => {
-			if (document.visibilityState === 'hidden') {
-				fixa = false;
-				segurando = false;
-			}
-		};
-		document.addEventListener('visibilitychange', aoMudar);
-		window.addEventListener('blur', soltar);
-		return () => {
-			document.removeEventListener('visibilitychange', aoMudar);
-			window.removeEventListener('blur', soltar);
-		};
-	});
-
-	// Grava "vi o par" quando o par está visível e ainda não foi gravado nesta rodada.
+	// Grava "vi o par" na primeira abertura da rodada.
 	let gravando = false;
 	$effect(() => {
-		if (!aberto || jaViu || gravando) return;
+		if (!abriuAgora || jaViu || gravando) return;
 		gravando = true;
 		db.transact(db.tx.participantes[meuParticipanteId]!.update({ viuParNaRodada: rodadaAtual }))
 			.catch(() => {})
 			.finally(() => (gravando = false));
 	});
 
+	// Ao sair da aba (trocar de app, bloquear a tela), o modal fecha.
+	$effect(() => {
+		const aoMudar = () => {
+			if (document.visibilityState === 'hidden') modalAberto = false;
+		};
+		document.addEventListener('visibilitychange', aoMudar);
+		return () => document.removeEventListener('visibilitychange', aoMudar);
+	});
+
 	const cores = ['bg-rosa', 'bg-lima', 'bg-ceu', 'bg-primary', 'bg-amber-300'];
 	const confete = Array.from({ length: 22 }, (_, i) => ({
 		cor: cores[i % cores.length],
 		x: Math.round(Math.random() * 100),
-		atraso: Math.round(Math.random() * 300),
+		atraso: 150 + Math.round(Math.random() * 300),
 		giro: Math.round(Math.random() * 720 - 360),
-		queda: 120 + Math.round(Math.random() * 160)
+		queda: 160 + Math.round(Math.random() * 200)
 	}));
 </script>
 
-<section
-	class="relative overflow-hidden rounded-2xl border-2 bg-primary shadow-lg"
-	aria-live="polite"
-	data-testid="voce-tirou"
-	data-aberto={aberto}
-	data-visivel={aberto && visivel}
->
-	<div class="bg-pontos pointer-events-none absolute inset-0 opacity-30" aria-hidden="true"></div>
-
-	{#if !aberto}
-		<div class="relative flex flex-col items-center gap-4 px-5 py-8 text-center">
-			<span class="grid size-20 place-items-center rounded-2xl border-2 bg-rosa text-tinta shadow-md motion-safe:animate-bounce">
-				<GiftIcon class="size-10" />
+<section data-testid="voce-tirou" data-aberto={visto}>
+	<button
+		type="button"
+		class="relative flex w-full items-center gap-3 overflow-hidden rounded-2xl border-2 bg-primary p-3 text-left shadow-lg afunda sm:p-4"
+		onclick={abrir}
+		aria-haspopup="dialog"
+		data-testid="revelar"
+	>
+		<span class="bg-pontos pointer-events-none absolute inset-0 opacity-30" aria-hidden="true"></span>
+		<span
+			class="relative grid size-12 shrink-0 place-items-center rounded-xl border-2 bg-rosa text-tinta shadow-md {visto
+				? ''
+				: 'motion-safe:animate-bounce'}"
+		>
+			<GiftIcon class="size-6" />
+		</span>
+		<span class="relative min-w-0 flex-1">
+			<span class="block text-xs font-black tracking-widest uppercase">
+				{visto ? 'Seu amigo secreto' : 'O sorteio saiu!'}
 			</span>
-			<div>
-				<p class="text-sm font-black tracking-widest uppercase">O sorteio saiu!</p>
-				<h2 class="text-2xl font-black sm:text-3xl">Quem você tirou?</h2>
-			</div>
-			<button
-				type="button"
-				class="rounded-xl border-2 bg-background px-6 py-3 text-lg font-black shadow-md afunda"
-				onclick={revelar}
-				data-testid="revelar"
-			>
-				Revelar meu amigo secreto
-			</button>
-			<p class="text-xs font-semibold">Confira longe de olhares curiosos.</p>
-		</div>
-	{:else}
-		{#if abriuAgora}
+			<span class="block text-lg leading-tight font-black">
+				{visto ? 'Toque para ver quem você tirou' : 'Toque para revelar quem você tirou'}
+			</span>
+		</span>
+		<span class="relative grid size-9 shrink-0 place-items-center rounded-lg border-2 bg-background" aria-hidden="true">
+			<EyeIcon class="size-5" />
+		</span>
+	</button>
+	<p class="mt-1.5 text-center text-xs font-semibold text-muted-foreground">Confira longe de olhares curiosos.</p>
+</section>
+
+<Dialog.Root bind:open={modalAberto}>
+	<Dialog.Content
+		class="modal-par max-h-[85dvh] gap-5 overflow-y-auto overflow-x-hidden border-2 bg-background p-5 sm:max-w-md"
+		data-testid="modal-par"
+	>
+		{#if comConfete}
 			<div class="pointer-events-none absolute inset-x-0 top-0 h-0" aria-hidden="true">
 				{#each confete as c, i (i)}
 					<span
@@ -134,81 +117,55 @@
 				{/each}
 			</div>
 		{/if}
-		<div class="relative flex flex-col gap-3 px-4 py-5 sm:px-6">
-			<!-- A carta: costas e frente empilhadas na mesma célula; a frente só é legível virada. -->
-			<div
-				role="button"
-				tabindex="0"
-				aria-pressed={visivel}
-				aria-label={visivel ? 'Seu amigo secreto' : 'Segure para ver quem você tirou'}
-				class="carta grid select-none {fixa ? '' : 'touch-none'}"
-				class:virada={visivel}
-				onpointerdown={pressionar}
-				onpointerup={soltar}
-				onpointercancel={soltar}
-				onlostpointercapture={soltar}
-				onkeydown={(e) => tecla(e, true)}
-				onkeyup={(e) => tecla(e, false)}
-				oncontextmenu={(e) => e.preventDefault()}
-				data-testid="carta"
+
+		<Dialog.Header class="gap-1 text-left">
+			<p class="flex items-center gap-1.5 text-sm font-black tracking-widest uppercase">
+				<SparklesIcon class="size-4" /> Você tirou
+			</p>
+			<Dialog.Title
+				class="mt-1 inline-block w-fit max-w-full -rotate-1 rounded-xl border-2 bg-primary px-4 py-1 text-4xl font-black break-words shadow-md sm:text-5xl"
+				data-testid="nome-tirado"
 			>
-				<div
-					class="face costas flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border-2 bg-rosa px-5 py-8 text-center text-tinta shadow-md"
-					aria-hidden={visivel}
-				>
-					<div class="bg-pontos pointer-events-none absolute inset-0 rounded-2xl opacity-40" aria-hidden="true"></div>
-					<span class="relative grid size-14 place-items-center rounded-xl border-2 bg-background shadow-sm">
-						<HandIcon class="size-7" />
-					</span>
-					<p class="relative text-xl font-black">Segure para ver</p>
-					<p class="relative text-xs font-semibold">Quem você tirou fica escondido até você segurar a carta.</p>
-				</div>
+				{receptor.apelido}
+			</Dialog.Title>
+			<Dialog.Description class="sr-only">Seu amigo secreto e as dicas do perfil</Dialog.Description>
+		</Dialog.Header>
 
-				<div
-					class="face frente flex flex-col gap-4 rounded-2xl border-2 bg-background px-4 py-5 text-left shadow-md sm:px-6"
-					aria-hidden={!visivel}
-					inert={!visivel}
-				>
-					<div class={abriuAgora ? 'revela' : ''}>
-						<p class="flex items-center gap-1.5 text-sm font-black tracking-widest uppercase">
-							<SparklesIcon class="size-4" /> Você tirou
-						</p>
-						<h2
-							class="mt-1 inline-block -rotate-1 rounded-xl border-2 bg-primary px-4 py-1 text-4xl font-black break-words shadow-md sm:text-5xl"
-							data-testid="nome-tirado"
-						>
-							{receptor.apelido}
-						</h2>
-					</div>
+		{#if respostas.length === 0}
+			<p class="rounded-xl border-2 border-dashed px-3 py-2 text-sm font-semibold">
+				{receptor.apelido} ainda não preencheu o perfil. Volte mais tarde para ver as dicas.
+			</p>
+		{:else}
+			<RespostasPerfil {respostas} />
+		{/if}
 
-					{#if respostas.length === 0}
-						<p class="rounded-xl border-2 border-dashed bg-background/70 px-3 py-2 text-sm font-semibold">
-							{receptor.apelido} ainda não preencheu o perfil. Volte mais tarde para ver as dicas.
-						</p>
-					{:else}
-						<RespostasPerfil {respostas} />
-					{/if}
-				</div>
-			</div>
-
-			<button
-				type="button"
-				class="flex items-center justify-center gap-2 self-center rounded-xl border-2 bg-background px-4 py-2 text-sm font-black shadow-sm afunda"
-				aria-pressed={fixa}
-				onclick={() => (fixa = !fixa)}
-				data-testid="manter-aberta"
-			>
-				{#if fixa}
-					<EyeOffIcon class="size-4" /> Esconder
-				{:else}
-					<EyeIcon class="size-4" /> Manter aberta
-				{/if}
-			</button>
-		</div>
-	{/if}
-</section>
+		<Dialog.Close
+			class="rounded-xl border-2 bg-background px-4 py-2.5 font-black shadow-sm afunda"
+			data-testid="fechar-par"
+		>
+			Fechar
+		</Dialog.Close>
+	</Dialog.Content>
+</Dialog.Root>
 
 <style>
+	/* O modal cresce a partir de pequeno, com um leve giro e um "quique" no fim. */
+	:global(.modal-par[data-state='open']) {
+		animation: crescer 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+	@keyframes crescer {
+		0% {
+			transform: scale(0.2) rotate(-10deg);
+			opacity: 0;
+		}
+		60% {
+			opacity: 1;
+		}
+		100% {
+			transform: scale(1) rotate(0);
+			opacity: 1;
+		}
+	}
 	.confete {
 		animation: cair 1.4s cubic-bezier(0.2, 0.6, 0.4, 1) forwards;
 		opacity: 0;
@@ -223,62 +180,12 @@
 			opacity: 0;
 		}
 	}
-	.revela {
-		animation: pulo 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-	}
-	@keyframes pulo {
-		0% {
-			transform: scale(0.6) rotate(-6deg);
-			opacity: 0;
-		}
-		100% {
-			transform: scale(1) rotate(0);
-			opacity: 1;
-		}
-	}
-	.carta {
-		perspective: 1200px;
-		cursor: pointer;
-		-webkit-touch-callout: none;
-		-webkit-tap-highlight-color: transparent;
-	}
-	.carta:focus-visible {
-		outline: 3px solid currentColor;
-		outline-offset: 4px;
-		border-radius: 1rem;
-	}
-	.face {
-		grid-area: 1 / 1;
-		position: relative;
-		backface-visibility: hidden;
-		-webkit-backface-visibility: hidden;
-		transition: transform 0.45s cubic-bezier(0.34, 1.3, 0.64, 1);
-	}
-	.costas {
-		transform: rotateY(0deg);
-	}
-	.frente {
-		transform: rotateY(180deg);
-	}
-	.carta.virada .costas {
-		transform: rotateY(-180deg);
-	}
-	.carta.virada .frente {
-		transform: rotateY(0deg);
-	}
 	@media (prefers-reduced-motion: reduce) {
-		.face {
-			transition: none;
-		}
-		.carta:not(.virada) .frente,
-		.carta.virada .costas {
-			visibility: hidden;
+		:global(.modal-par[data-state='open']) {
+			animation: none;
 		}
 		.confete {
 			display: none;
-		}
-		.revela {
-			animation: none;
 		}
 	}
 </style>
